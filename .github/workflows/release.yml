@@ -1,0 +1,55 @@
+name: release
+
+# Tag vX.Y.Z and this builds the self-contained Atlas.exe, packs the MSI and attaches it to the
+# GitHub release, so every release carries a ready-to-install binary.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build, e.g. 1.5.0'
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  msi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Resolve version
+        id: v
+        shell: pwsh
+        run: |
+          $v = if ($env:GITHUB_REF -like 'refs/tags/v*') { $env:GITHUB_REF -replace '^refs/tags/v','' }
+               else { '${{ github.event.inputs.version }}' }
+          "version=$v" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Test
+        run: dotnet test tests/Atlas.Tests/Atlas.Tests.csproj -c Release
+
+      - name: Install WiX
+        # WiX 6/7 refuse to build without the paid OSMF EULA (WIX7015), so pin to 5.
+        run: dotnet tool install --global wix --version 5.0.2
+
+      - name: Package MSI
+        shell: pwsh
+        run: ./scripts/package-atlas.ps1 -Version ${{ steps.v.outputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Atlas-${{ steps.v.outputs.version }}-msi
+          path: out/Atlas-${{ steps.v.outputs.version }}.msi
+
+      - name: Attach to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "v${{ steps.v.outputs.version }}" "out/Atlas-${{ steps.v.outputs.version }}.msi" --clobber

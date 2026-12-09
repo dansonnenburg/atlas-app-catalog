@@ -1,0 +1,31 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Atlas.Deploy"
+        x:Class="Atlas.Deploy.ProgressWindow"
+        x:DataType="vm:DeployViewModel"
+        Title="Atlas Deploy"
+        Icon="/Assets/app.ico"
+        Width="560" Height="360"
+        WindowStartupLocation="CenterScreen"
+        CanResize="False"
+        FontFamily="Inter, Segoe UI, Arial, sans-serif"
+        Background="#0C0E13">
+  <DockPanel Margin="22">
+    <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,12">
+      <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Bold" Foreground="#F3F4F7"/>
+      <TextBlock Text="{Binding Status}" FontSize="13" Foreground="#99A1AD" TextWrapping="Wrap"/>
+    </StackPanel>
+
+    <ProgressBar DockPanel.Dock="Top" IsIndeterminate="True" Height="4" Margin="0,0,0,12"
+                 Foreground="#6E8BFF" Background="#1E222C"/>
+
+    <Border Background="#0A0C10" CornerRadius="8" BorderBrush="#2E333F" BorderThickness="1" Padding="2">
+      <TextBox Text="{Binding LogText}" IsReadOnly="True"
+               FontFamily="Cascadia Code, Consolas, monospace" FontSize="11"
+               AcceptsReturn="True" TextWrapping="NoWrap"
+               Background="Transparent" BorderThickness="0" Foreground="#C8CDD6"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+    </Border>
+  </DockPanel>
+</Window>

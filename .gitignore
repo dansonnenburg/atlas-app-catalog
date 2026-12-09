@@ -1,0 +1,15 @@
+bin/
+obj/
+artifacts/
+out/
+publish/
+publish-*/
+*.user
+.vs/
+*.suo
+TestResults/
+
+# CI runner registration (machine-local, never commit)
+config.toml
+.runner_system_id
+builds/

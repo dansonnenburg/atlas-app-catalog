@@ -1,0 +1,170 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Atlas"
+             x:Class="Atlas.SettingsView"
+             x:DataType="vm:AppCatalogViewModel">
+
+  <UserControl.Styles>
+    <Style Selector="TextBlock.dim"><Setter Property="Foreground" Value="#99A1AD"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style Selector="TextBlock.h"><Setter Property="Foreground" Value="#F3F4F7"/><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#11141D"/><Setter Property="BorderBrush" Value="#2E333F"/>
+      <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="Padding" Value="16"/>
+    </Style>
+    <Style Selector="Button.accent">
+      <Setter Property="Background" Value="#6E8BFF"/><Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="CornerRadius" Value="6"/>
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer Background="#0C0E13" Padding="20">
+    <StackPanel Spacing="14" MaxWidth="760" HorizontalAlignment="Left"
+                DataContext="{Binding SettingsPage}" x:DataType="vm:SettingsViewModel">
+
+      <!-- Scheduling -->
+      <Border Classes="card">
+        <StackPanel Spacing="10" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleSettingsViewModel">
+          <TextBlock Text="Automatic update checks" Classes="h"/>
+          <TextBlock Classes="dim" TextWrapping="Wrap"
+                     Text="Registers a Windows Scheduled Task that checks for app updates in the background and notifies you - or installs them, if you turn that on."/>
+
+          <TextBlock Text="{Binding InstallTaskLabel}" Classes="dim"/>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <ComboBox MinWidth="150" ItemsSource="{Binding ModeOptions}" SelectedIndex="{Binding ModeIndex}"/>
+            <TextBox Width="90" Watermark="HH:mm" Text="{Binding TimeOfDay}" VerticalAlignment="Center"
+                     ToolTip.Tip="Time of day to run (24-hour)."/>
+            <TextBox Width="70" Text="{Binding IntervalHours}" VerticalAlignment="Center"
+                     IsVisible="{Binding IsHourlyMode}" ToolTip.Tip="Run every N hours."/>
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding IsWeeklyMode}">
+            <CheckBox Content="Mon" IsChecked="{Binding Mon}"/>
+            <CheckBox Content="Tue" IsChecked="{Binding Tue}"/>
+            <CheckBox Content="Wed" IsChecked="{Binding Wed}"/>
+            <CheckBox Content="Thu" IsChecked="{Binding Thu}"/>
+            <CheckBox Content="Fri" IsChecked="{Binding Fri}"/>
+            <CheckBox Content="Sat" IsChecked="{Binding Sat}"/>
+            <CheckBox Content="Sun" IsChecked="{Binding Sun}"/>
+          </StackPanel>
+
+          <CheckBox Content="Automatically install updates on the schedule (default: notify only)"
+                    IsChecked="{Binding AutoInstall}"/>
+          <CheckBox Content="Check often, install on the schedule above (two separate tasks)"
+                    IsChecked="{Binding SplitCheckTask}"
+                    ToolTip.Tip="A notify-only check is cheap, so it can run every few hours; installs stay in one quiet window."/>
+          <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding SplitCheckTask}">
+            <TextBlock Text="Check every" Classes="dim" VerticalAlignment="Center"/>
+            <TextBox Width="60" Text="{Binding CheckIntervalHours}" VerticalAlignment="Center"/>
+            <TextBlock Text="hours" Classes="dim" VerticalAlignment="Center"/>
+          </StackPanel>
+
+          <CheckBox Content="Run whether or not I'm logged on"
+                    IsChecked="{Binding RunWhetherLoggedOn}"
+                    ToolTip.Tip="Registered without a stored password. Note that notifications can't appear with nobody signed in."/>
+          <CheckBox Content="Run as soon as possible after a missed start"
+                    IsChecked="{Binding StartWhenAvailable}"
+                    ToolTip.Tip="Without this, a machine that's asleep at the scheduled time never updates."/>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Content="Save schedule" Classes="accent" Command="{Binding SaveScheduleCommand}"
+                    IsEnabled="{Binding !Busy}"/>
+            <Button Content="Remove" Command="{Binding RemoveScheduleCommand}"
+                    IsEnabled="{Binding ScheduleExists}"/>
+            <Button Content="Refresh" Command="{Binding RefreshStatusCommand}"/>
+          </StackPanel>
+          <TextBlock Text="{Binding ScheduleStatus}" Classes="dim" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding LastCheckedLabel}" Classes="dim"/>
+        </StackPanel>
+      </Border>
+
+      <!-- Notifications + tray -->
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Notifications and tray" Classes="h"/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="Notify at most every" Classes="dim" VerticalAlignment="Center"/>
+            <TextBox Width="60" Text="{Binding NotifyThrottleHours}" VerticalAlignment="Center"/>
+            <TextBlock Text="hours (0 = every time)" Classes="dim" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock Text="{Binding ThrottleLabel}" Classes="dim"/>
+
+          <CheckBox Content="Minimise to the tray instead of the taskbar" IsChecked="{Binding MinimizeToTray}"/>
+          <CheckBox Content="Close to the tray instead of exiting" IsChecked="{Binding CloseToTray}"
+                    ToolTip.Tip="With this on, Exit on the tray menu is how you quit."/>
+          <CheckBox Content="Start hidden in the tray" IsChecked="{Binding StartMinimized}"/>
+          <TextBlock Classes="dim" TextWrapping="Wrap" Foreground="#E2B35A"
+                     IsVisible="{Binding TrayChangePending}"
+                     Text="Tray settings are applied when Atlas starts - restart it to see this change."/>
+        </StackPanel>
+      </Border>
+
+      <!-- Catalog -->
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Catalog" Classes="h"/>
+          <TextBlock Text="{Binding CatalogSummary}" Classes="dim" TextWrapping="Wrap"/>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Content="Reload catalog"
+                    Command="{Binding $parent[UserControl].((vm:AppCatalogViewModel)DataContext).ReloadCatalogCommand}"/>
+            <Button Content="Open catalog folder"
+                    Command="{Binding $parent[UserControl].((vm:AppCatalogViewModel)DataContext).OpenCatalogFolderCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Logging -->
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Log" Classes="h"/>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Text="Level" Classes="dim" VerticalAlignment="Center"/>
+            <ComboBox MinWidth="120" ItemsSource="{Binding LogLevels}" SelectedItem="{Binding LogLevel}"/>
+          </StackPanel>
+          <TextBox Watermark="Leave empty for the default location" Text="{Binding LogPath}"/>
+          <TextBlock Text="{Binding EffectiveLogPath}" Classes="dim" TextWrapping="Wrap"/>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button Content="Open log" Command="{Binding OpenLogCommand}"/>
+            <Button Content="Open log folder" Command="{Binding OpenLogFolderCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- Exclusions -->
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Excluded apps" Classes="h"/>
+          <TextBlock Classes="dim" TextWrapping="Wrap"
+                     Text="Excluded apps never badge and never join an update run. Add a version to skip only that release, e.g. Mozilla.Firefox@128.0 - a bad release can be skipped without giving up on the app."/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBox Width="300" Watermark="Winget id, or id@version" Text="{Binding NewExclusion}">
+              <TextBox.KeyBindings>
+                <KeyBinding Gesture="Enter" Command="{Binding AddExclusionCommand}"/>
+              </TextBox.KeyBindings>
+            </TextBox>
+            <Button Content="Add" Command="{Binding AddExclusionCommand}"/>
+            <Button Content="Exclude selected app" Command="{Binding ExcludeSelectedCommand}"
+                    ToolTip.Tip="Uses whatever is selected on the Explorer surface."/>
+          </StackPanel>
+          <ItemsControl ItemsSource="{Binding Exclusions}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ExclusionRow">
+                <Grid ColumnDefinitions="*,Auto" Margin="0,3">
+                  <TextBlock Grid.Column="0" Text="{Binding Label}" Foreground="#D7DBE2"
+                             VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                  <Button Grid.Column="1" Content="Remove" Padding="10,3"
+                          Command="{Binding $parent[ItemsControl].((vm:SettingsViewModel)DataContext).RemoveExclusionCommand}"
+                          CommandParameter="{Binding}"/>
+                </Grid>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <Button Content="Save settings" Classes="accent" Command="{Binding SaveCommand}"/>
+        <TextBlock Text="{Binding StatusMessage}" Classes="dim" VerticalAlignment="Center" TextWrapping="Wrap"/>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,0 +1,114 @@
+using System;
+using System.IO;
+using System.Linq;
+using Winstall.Models;
+using Winstall.Services;
+
+namespace Atlas;
+
+/// <summary>The `Atlas.exe --check-updates` (and `--update-all`) entry point: no Avalonia
+/// UI, just ask every package manager on the box what is outdated and - depending on settings -
+/// toast and/or auto-install, writing a line-per-run log. This is what the Windows Scheduled Tasks
+/// invoke. Mirrors the console's HeadlessCollect. Runs as the logged-on user so a toast can
+/// surface, unless the task was registered to run whether or not anyone is logged on.</summary>
+public static class HeadlessUpdateCheck
+{
+
+    /// <summary>Runs the check. <paramref name="forceUpdateAll"/> (from --update-all) installs every
+    /// update regardless of the AutoInstall setting.</summary>
+    public static int Run(bool forceUpdateAll = false)
+    {
+        var store = new AppCatalogSettingsStore();
+        var logPath = Path.Combine(store.DirectoryPath, "scheduled-update.log");
+
+        // Three destinations on purpose: scheduled-update.log stays a plain one-line-per-event
+        // history of unattended runs (easy to skim, nothing else in it), atlas.log is the joined-up
+        // levelled log the UI also writes to, and the console is for running this by hand.
+        void Log(string message)
+        {
+            var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {message}";
+            try { File.AppendAllText(logPath, line + Environment.NewLine); } catch { /* best-effort */ }
+            AtlasLog.Info("[scheduled] " + message);
+            Console.WriteLine(line);
+        }
+
+        try
+        {
+            // LoadMigrated, not Load: a machine that only ever runs unattended must still pick up
+            // the apps that ship held by default, or the scheduled task would update the very
+            // thing the default pin exists to protect.
+            var settings = PinMigration.LoadMigrated(store);
+            AtlasLog.Configure(settings.LogPath, settings.LogLevel);
+            var runner = new UpdateRunner();
+            var deferredForUi = false;
+
+            // Two different filters on purpose. The COUNT (what gets reported and toasted) hides
+            // only excluded apps - "stop telling me" - so a held app still shows up as an update
+            // that exists. The APPLY set additionally drops held apps. Before this, neither filter
+            // existed here at all: the exclusion list was a GUI badge filter and nothing more, so
+            // the scheduled task cheerfully updated apps the user had excluded.
+            bool Countable(PackageUpgrade u) => !settings.IsExcluded(u.Id, u.AvailableVersion);
+            bool Updatable(PackageUpgrade u) => settings.MayAutoUpdate(u.Id, u.AvailableVersion);
+
+            var upgrades = runner.CheckAsync(Countable).GetAwaiter().GetResult();
+            settings.LastCheckUtc = DateTime.UtcNow;
+            settings.LastUpdateCount = upgrades.Count;
+            Log($"Checked for updates: {upgrades.Count} available{(upgrades.Count > 0 ? " - " + string.Join(", ", upgrades.Select(u => u.Name)) : "")}.");
+
+            if (upgrades.Count == 0)
+            {
+                store.Save(settings);
+                return 0;
+            }
+
+            // Notify (throttled) unless we're about to auto-install everything anyway.
+            var willInstall = forceUpdateAll || settings.AutoInstall;
+
+            // Never install underneath an open window. Both would be driving the same package
+            // managers at once, and the user's own queue has the better claim: they are watching it.
+            // The check itself is read-only, so it still runs and still notifies.
+            if (willInstall && SingleInstance.IsUiOpen())
+            {
+                Log("Atlas is open - skipping the unattended install so it doesn't collide with the window's own queue.");
+                willInstall = false;
+                deferredForUi = true;
+            }
+            if (!willInstall && OperatingSystem.IsWindows() && !deferredForUi)
+            {
+                var since = settings.LastNotifiedUtc is { } last ? DateTime.UtcNow - last : TimeSpan.MaxValue;
+                var throttle = settings.NotifyThrottle;
+                if (throttle is null || since >= throttle)
+                {
+                    ToastNotifier.ShowUpdatesAvailable(upgrades.Count);
+                    settings.LastNotifiedUtc = DateTime.UtcNow;
+                    Log("Toast shown.");
+                }
+                else
+                {
+                    Log($"Toast throttled (last shown {since.TotalHours:F1}h ago, " +
+                        $"throttle {throttle.Value.TotalHours:F0}h).");
+                }
+            }
+
+            if (willInstall)
+            {
+                Log(forceUpdateAll ? "Updating all (forced via --update-all)..." : "AutoInstall on - updating all...");
+                var result = runner.UpdateAllAsync(Log, Updatable).GetAwaiter().GetResult();
+                Log($"Result: {result.Summary}");
+                // Re-check so the recorded count reflects what's left (e.g. an app that failed, or
+                // one that was held - a held app is still an update that exists).
+                var remaining = runner.CheckAsync(Countable).GetAwaiter().GetResult();
+                settings.LastUpdateCount = remaining.Count;
+            }
+
+            store.Save(settings);
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            AtlasLog.Error("[scheduled] run failed", ex);
+            Log($"FATAL: {ex.Message}");
+            return 99;
+        }
+    }
+}

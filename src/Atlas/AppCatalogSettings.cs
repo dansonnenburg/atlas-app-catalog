@@ -1,0 +1,191 @@
+using Winstall.Models;
+
+namespace Atlas;
+
+/// <summary>Persisted settings + state for Atlas's scheduled update checks.
+/// Non-secret, so plain JSON (not DPAPI) at %APPDATA%\Atlas\settings.json. The cadence
+/// fields mirror <see cref="CollectSchedule"/> but are stored flat (string time, enum-by-name) so the
+/// file is human-readable and stable; <see cref="ToSchedule"/> reconstitutes the real schedule.</summary>
+public sealed class AppCatalogSettings
+{
+    /// <summary>Whether a Windows Scheduled Task is registered for the headless update check.</summary>
+    public bool ScheduleEnabled { get; set; }
+
+    public ScheduleMode Mode { get; set; } = ScheduleMode.Daily;
+
+    /// <summary>"HH:mm" - kept as a string so it round-trips cleanly and matches the UI text box.</summary>
+    public string TimeOfDay { get; set; } = "09:00";
+
+    public List<DayOfWeek> Days { get; set; } = new() { DayOfWeek.Monday };
+
+    public int IntervalHours { get; set; } = 6;
+
+    /// <summary>Apply updates automatically on a scheduled check. Default OFF - notify-only.</summary>
+    public bool AutoInstall { get; set; }
+
+    /// <summary>Hours between notify-only update checks, when the check task is split from the
+    /// install task. Four hours matches what PatchMyPC defaults to and is cheap: one `winget
+    /// upgrade` plus one call per other manager.</summary>
+    public int CheckIntervalHours { get; set; } = 4;
+
+    /// <summary>Register the frequent notify-only check as its own task, separate from the install
+    /// window. Off keeps the single-task behaviour Atlas shipped with.</summary>
+    public bool SplitCheckTask { get; set; }
+
+    /// <summary>Hours to wait before showing another "updates available" toast. Was a hard-coded 6
+    /// hours; it is a setting because the right value depends entirely on how often you want to be
+    /// interrupted. Zero means never throttle.</summary>
+    public int NotifyThrottleHours { get; set; } = 6;
+
+    /// <summary>Run scheduled tasks whether or not you are logged on. Note that a toast cannot
+    /// appear with nobody signed in, so this is mainly useful for the install task.</summary>
+    public bool RunWhetherLoggedOn { get; set; }
+
+    /// <summary>Catch up a scheduled run that was missed because the machine was off or asleep.
+    /// On by default: without it a machine that is never awake at the scheduled time never
+    /// updates at all, which is a silent failure.</summary>
+    public bool StartWhenAvailable { get; set; } = true;
+
+    /// <summary>Minimising the window hides it to the tray instead of the taskbar.</summary>
+    public bool MinimizeToTray { get; set; }
+
+    /// <summary>Closing the window hides it to the tray instead of exiting, so the tray icon stays
+    /// available. Off by default - a close that does not close is a surprise.</summary>
+    public bool CloseToTray { get; set; }
+
+    /// <summary>Start hidden in the tray, for a shortcut placed in the Startup folder.</summary>
+    public bool StartMinimized { get; set; }
+
+    /// <summary>How much detail goes into the log file.</summary>
+    public AtlasLogLevel LogLevel { get; set; } = AtlasLogLevel.Info;
+
+    /// <summary>Override where the log is written. Empty means the default beside this file.</summary>
+    public string LogPath { get; set; } = "";
+
+    /// <summary>App ids never offered for automatic update, and never counted in the update badge.
+    ///
+    /// Semantics borrowed from PatchMyPC's per-app flags, but stored here rather than in scattered
+    /// registry values. Improved on in one way: an entry may pin a version
+    /// (<c>"Mozilla.Firefox@128.0"</c>), which excludes only that version, so a single bad release
+    /// can be skipped without giving up on the app forever. PatchMyPC is all-or-nothing per app.</summary>
+    public List<string> Exclusions { get; set; } = new();
+
+    /// <summary>App ids HELD at their installed version: skipped by every automatic update path,
+    /// but still counted and still badged.
+    ///
+    /// Deliberately NOT the same thing as <see cref="Exclusions"/>, and not a replacement for it.
+    /// An exclusion means "stop telling me about this app at all"; a pin means "keep telling me,
+    /// just never act on it without me". LightBurn is the motivating case: its version has to match
+    /// the laser controller's firmware, so it must never move on its own - but you still want to
+    /// know a new release exists, and you still want to be able to take it deliberately.
+    ///
+    /// Only whole-app ids here, no <c>id@version</c> form: "hold this app" is version-independent
+    /// by definition. Skipping one bad release is what an exclusion entry is already for.</summary>
+    public List<string> Pins { get; set; } = new();
+
+    /// <summary>Detected app ids Atlas has already considered for a default hold.
+    ///
+    /// Default holds for DETECTED apps cannot ride the versioned migration the way catalog pins do:
+    /// a detected app does not exist in the catalog when the migration runs - ViGEmBus is only known
+    /// after `winget list` has answered. So the hold is applied when an id is first SEEN, and the id
+    /// is recorded here so it is never considered again. Without that record, an app you
+    /// deliberately unheld would be re-held on the next launch.</summary>
+    public List<string> DetectedSeen { get; set; } = new();
+
+    /// <summary>True when this detected id has already been through first-detection handling.</summary>
+    public bool HasSeenDetected(string? appId)
+    {
+        if (string.IsNullOrWhiteSpace(appId)) return false;
+        foreach (var entry in DetectedSeen)
+        {
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            if (string.Equals(entry.Trim(), appId.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Schema version of this file, so a one-time migration can run exactly once.
+    /// 0 = written before pins existed (or never written at all).</summary>
+    public int SettingsVersion { get; set; }
+
+    /// <summary>True when this app is held at its installed version.</summary>
+    public bool IsPinned(string? appId)
+    {
+        if (string.IsNullOrWhiteSpace(appId)) return false;
+        foreach (var entry in Pins)
+        {
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+            if (string.Equals(entry.Trim(), appId.Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether an automatic run (Update all, the scheduled task, the CLI's bulk apply) may
+    /// update this app. Excluded apps are out because the user does not want to hear about them;
+    /// pinned apps are out because the user wants to choose the moment. A deliberate per-app update
+    /// does NOT go through here - that is the whole point of a pin rather than an exclusion.</summary>
+    public bool MayAutoUpdate(string? appId, string? availableVersion = null) =>
+        !IsExcluded(appId, availableVersion) && !IsPinned(appId);
+
+    /// <summary>True when this app id is excluded, taking a pinned version into account.</summary>
+    public bool IsExcluded(string? appId, string? availableVersion = null)
+    {
+        if (string.IsNullOrWhiteSpace(appId)) return false;
+
+        foreach (var entry in Exclusions)
+        {
+            if (string.IsNullOrWhiteSpace(entry)) continue;
+
+            var at = entry.LastIndexOf('@');
+            var id = at > 0 ? entry[..at] : entry;
+            var version = at > 0 ? entry[(at + 1)..] : "";
+
+            if (!string.Equals(id.Trim(), appId.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
+
+            // No version on the entry: the whole app is excluded.
+            if (version.Length == 0) return true;
+
+            // A pinned version excludes only that version, so the next release is offered again.
+            if (string.Equals(version.Trim(), (availableVersion ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    public DateTime? LastCheckUtc { get; set; }
+
+    /// <summary>When the last "updates available" toast was shown - used to throttle notifications.</summary>
+    public DateTime? LastNotifiedUtc { get; set; }
+
+    public int LastUpdateCount { get; set; }
+
+    /// <summary>The scheduler options these settings ask for. Shared by both tasks.</summary>
+    public ScheduleOptions ToScheduleOptions() => new()
+    {
+        RunWhetherLoggedOn = RunWhetherLoggedOn,
+        StartWhenAvailable = StartWhenAvailable,
+    };
+
+    /// <summary>The cadence for the notify-only check task, when it is split out.</summary>
+    public CollectSchedule ToCheckSchedule() => new()
+    {
+        Mode = ScheduleMode.HourlyInterval,
+        TimeOfDay = TimeOnly.TryParse(TimeOfDay, out var t) ? t : new TimeOnly(9, 0),
+        IntervalHours = Math.Clamp(CheckIntervalHours, 1, 24),
+    };
+
+    /// <summary>How long to wait between toasts, or <c>null</c> for never throttle.</summary>
+    public TimeSpan? NotifyThrottle =>
+        NotifyThrottleHours <= 0 ? null : TimeSpan.FromHours(NotifyThrottleHours);
+
+    /// <summary>Rebuild the real <see cref="CollectSchedule"/> from the flat fields.</summary>
+    public CollectSchedule ToSchedule() => new()
+    {
+        Mode = Mode,
+        TimeOfDay = TimeOnly.TryParse(TimeOfDay, out var t) ? t : new TimeOnly(9, 0),
+        Days = Days.Count > 0 ? Days : new List<DayOfWeek> { DayOfWeek.Monday },
+        IntervalHours = IntervalHours < 1 ? 1 : IntervalHours,
+    };
+}

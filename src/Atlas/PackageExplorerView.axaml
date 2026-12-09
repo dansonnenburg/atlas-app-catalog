@@ -1,0 +1,220 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Atlas"
+             x:Class="Atlas.PackageExplorerView"
+             x:DataType="vm:AppCatalogViewModel">
+
+  <UserControl.Styles>
+    <!-- Light "chip" behind every icon so both dark and light logos stay legible on the dark UI. -->
+    <Style Selector="Border.iconchip">
+      <Setter Property="Background" Value="#F3F4F7"/>
+      <Setter Property="CornerRadius" Value="10"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+    </Style>
+    <Style Selector="TextBlock.railName"><Setter Property="Foreground" Value="#D7DBE2"/><Setter Property="FontSize" Value="13"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
+    <Style Selector="TextBlock.rowName"><Setter Property="Foreground" Value="#F3F4F7"/><Setter Property="FontSize" Value="14"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="TextBlock.rowId"><Setter Property="Foreground" Value="#8A92A0"/><Setter Property="FontSize" Value="11"/><Setter Property="FontFamily" Value="Cascadia Code,Consolas,monospace"/></Style>
+    <Style Selector="TextBlock.dim"><Setter Property="Foreground" Value="#99A1AD"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style Selector="Button.accent">
+      <Setter Property="Background" Value="#6E8BFF"/><Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="Button.accent:pointerover /template/ ContentPresenter"><Setter Property="Background" Value="#8AA2FF"/></Style>
+    <Style Selector="Button.update"><Setter Property="Background" Value="#B45309"/><Setter Property="Foreground" Value="#FFF7ED"/><Setter Property="CornerRadius" Value="6"/></Style>
+
+    <!-- Rail selection + list-row selection chrome -->
+    <Style Selector="ListBox.rail ListBoxItem"><Setter Property="Padding" Value="10,7"/><Setter Property="CornerRadius" Value="8"/><Setter Property="Margin" Value="4,1"/></Style>
+    <Style Selector="ListBox.rail ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="#20263A"/></Style>
+    <Style Selector="ListBox.rows ListBoxItem"><Setter Property="Padding" Value="10,8"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Margin" Value="6,2"/></Style>
+    <Style Selector="ListBox.rows ListBoxItem:selected /template/ ContentPresenter"><Setter Property="Background" Value="#20263A"/></Style>
+
+    <!-- Update signalling. The grid says "needs updating" with an amber tile border; a row has no
+         border to colour, so it gets a left accent bar instead - at the margin the eye already runs
+         down, rather than out at the right-hand status text. Merely-installed rows get NO bar on
+         purpose: if every row carries one, the outdated ones stop standing out, which was the
+         complaint. Amber = act on this; slate = held, a choice already made.
+         All of it lives in styles, never inline: a local attribute value on the element would
+         outrank the state-class setter and the colour would never change. -->
+    <Style Selector="Border.rowbar">
+      <Setter Property="Width" Value="3"/>
+      <Setter Property="CornerRadius" Value="2"/>
+      <Setter Property="Margin" Value="0,1,0,1"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="Border.rowbar.needs">
+      <Setter Property="IsVisible" Value="True"/><Setter Property="Background" Value="#F5B33C"/>
+    </Style>
+    <Style Selector="Border.rowbar.held">
+      <Setter Property="IsVisible" Value="True"/><Setter Property="Background" Value="#7F8CA6"/>
+    </Style>
+
+    <Style Selector="TextBlock.rowStatus"><Setter Property="Foreground" Value="#99A1AD"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style Selector="TextBlock.rowStatus.needs"><Setter Property="Foreground" Value="#F5B33C"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="TextBlock.rowStatus.held"><Setter Property="Foreground" Value="#7F8CA6"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+
+    <!-- Rail badge: how many apps in this category need updating, HELD INCLUDED, so the pills sum
+         to the toolbar's count and neither reads as a miscount. Hidden at zero. -->
+    <Style Selector="Border.railUpd">
+      <Setter Property="Background" Value="#2E2616"/>
+      <Setter Property="BorderBrush" Value="#F5B33C"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="9"/>
+      <Setter Property="Padding" Value="6,0"/>
+      <Setter Property="Margin" Value="0,0,4,0"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Border.railUpd TextBlock">
+      <Setter Property="Foreground" Value="#F5B33C"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+
+    <!-- Detail pane status block: confirms in the pane what the row's colour said. -->
+    <Style Selector="Border.statusblock">
+      <Setter Property="Background" Value="#20263A"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="12,10"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+    </Style>
+    <Style Selector="Border.statusblock TextBlock"><Setter Property="Foreground" Value="#D7DBE2"/><Setter Property="FontSize" Value="13"/></Style>
+    <Style Selector="Border.statusblock.needs"><Setter Property="Background" Value="#2E2616"/><Setter Property="BorderBrush" Value="#F5B33C"/></Style>
+    <Style Selector="Border.statusblock.needs TextBlock"><Setter Property="Foreground" Value="#F5B33C"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style Selector="Border.statusblock.held"><Setter Property="BorderBrush" Value="#7F8CA6"/></Style>
+    <Style Selector="Border.statusblock.held TextBlock"><Setter Property="Foreground" Value="#AEB8C7"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  </UserControl.Styles>
+
+  <Grid ColumnDefinitions="210,*,320">
+
+    <!-- LEFT: category rail -->
+    <Border Grid.Column="0" Background="#0E1016" BorderBrush="#2E333F" BorderThickness="0,0,1,0">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Text="Categories" Classes="dim" Margin="14,14,0,6"/>
+        <ListBox Classes="rail" Background="Transparent" BorderThickness="0"
+                 ItemsSource="{Binding RailCategories}" SelectedItem="{Binding SelectedCategory}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:CatalogCategory">
+              <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Right" Background="#272D39" CornerRadius="9" Padding="7,1" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Count}" Classes="dim" FontSize="11"/>
+                </Border>
+                <Border DockPanel.Dock="Right" Classes="railUpd" IsVisible="{Binding HasUpdates}"
+                        ToolTip.Tip="Apps in this category with a newer version available, including any held at their current version.">
+                  <TextBlock Text="{Binding UpdateCount}"/>
+                </Border>
+                <TextBlock Text="{Binding Name}" Classes="railName" TextTrimming="CharacterEllipsis"/>
+              </DockPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <!-- MIDDLE: app list for the selected category -->
+    <Border Grid.Column="1" Background="#0C0E13">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="16,14,0,6"
+                   Text="{Binding SelectedCategory.Name, FallbackValue='Select a category'}"/>
+        <ListBox Classes="rows" Background="Transparent" BorderThickness="0"
+                 ItemsSource="{Binding ExplorerApps}" SelectedItem="{Binding SelectedApp}">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:AppTileViewModel">
+              <Grid ColumnDefinitions="3,40,*,Auto" VerticalAlignment="Center">
+                <Border Grid.Column="0" Classes="rowbar"
+                        Classes.needs="{Binding NeedsUpdate}" Classes.held="{Binding IsHeldUpdate}"/>
+                <Border Grid.Column="1" Classes="iconchip" Width="34" Height="34" Margin="6,0,0,0">
+                  <Panel>
+                    <Image Source="{Binding Icon}" Stretch="Uniform" Margin="5" IsVisible="{Binding HasIcon}"/>
+                    <TextBlock Text="{Binding Glyph}" FontSize="18" HorizontalAlignment="Center"
+                               VerticalAlignment="Center" IsVisible="{Binding ShowGlyph}"/>
+                    <TextBlock Text="{Binding Monogram}" FontSize="15" FontWeight="SemiBold"
+                               Foreground="#444B57" HorizontalAlignment="Center"
+                               VerticalAlignment="Center" IsVisible="{Binding ShowMonogram}"/>
+                  </Panel>
+                </Border>
+                <StackPanel Grid.Column="2" Margin="12,0" VerticalAlignment="Center" Spacing="1">
+                  <TextBlock Text="{Binding Name}" Classes="rowName" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding Id}" Classes="rowId" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+                <TextBlock Grid.Column="3" Text="{Binding StatusText}" VerticalAlignment="Center"
+                           Classes="rowStatus" Classes.needs="{Binding NeedsUpdate}"
+                           Classes.held="{Binding IsHeldUpdate}" Margin="8,0,2,0"/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <!-- RIGHT: detail pane for the selected app -->
+    <Border Grid.Column="2" Background="#0E1016" BorderBrush="#2E333F" BorderThickness="1,0,0,0">
+      <Panel>
+        <TextBlock Text="Select an app to see details." Classes="dim" Margin="20"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                   IsVisible="{Binding SelectedApp, Converter={x:Static ObjectConverters.IsNull}}"/>
+
+        <ScrollViewer IsVisible="{Binding SelectedApp, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <StackPanel Margin="20" Spacing="14" DataContext="{Binding SelectedApp}"
+                      x:DataType="vm:AppTileViewModel">
+            <Border Classes="iconchip" Width="88" Height="88" HorizontalAlignment="Left">
+              <Panel>
+                <Image Source="{Binding Icon}" Stretch="Uniform" Margin="14" IsVisible="{Binding HasIcon}"/>
+                <TextBlock Text="{Binding Glyph}" FontSize="48" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" IsVisible="{Binding ShowGlyph}"/>
+                <TextBlock Text="{Binding Monogram}" FontSize="40" FontWeight="SemiBold"
+                           Foreground="#444B57" HorizontalAlignment="Center"
+                           VerticalAlignment="Center" IsVisible="{Binding ShowMonogram}"/>
+              </Panel>
+            </Border>
+
+            <StackPanel Spacing="3">
+              <TextBlock Text="{Binding Name}" Foreground="#F3F4F7" FontSize="20" FontWeight="Bold" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding Category}" Classes="dim"/>
+            </StackPanel>
+
+            <Border Classes="statusblock" Classes.needs="{Binding NeedsUpdate}"
+                    Classes.held="{Binding IsHeldUpdate}">
+              <TextBlock Text="{Binding StatusText}" TextWrapping="Wrap"/>
+            </Border>
+
+            <StackPanel Spacing="8">
+              <StackPanel Spacing="2">
+                <TextBlock Text="Winget ID" Classes="dim" FontSize="11"/>
+                <TextBox Text="{Binding Id, Mode=OneWay}" IsReadOnly="True" BorderThickness="0"
+                         Background="Transparent" Padding="0" Foreground="#D7DBE2"
+                         FontFamily="Cascadia Code,Consolas,monospace" FontSize="12"/>
+              </StackPanel>
+              <StackPanel Spacing="2">
+                <TextBlock Text="Source" Classes="dim" FontSize="11"/>
+                <TextBlock Text="{Binding SourceLabel}" Foreground="#D7DBE2" FontSize="13"/>
+              </StackPanel>
+              <StackPanel Spacing="2" IsVisible="{Binding HasVendor}">
+                <TextBlock Text="Publisher" Classes="dim" FontSize="11"/>
+                <TextBlock Text="{Binding Vendor}" Foreground="#D7DBE2" FontSize="13" TextWrapping="Wrap"/>
+              </StackPanel>
+              <StackPanel Spacing="2" IsVisible="{Binding HasAboutUrl}">
+                <TextBlock Text="Website" Classes="dim" FontSize="11"/>
+                <TextBlock Text="{Binding AboutUrl}" Foreground="#7FB2E5" FontSize="12" TextWrapping="Wrap"/>
+              </StackPanel>
+            </StackPanel>
+
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Content="Install" Classes="accent" Padding="16,7"
+                      IsVisible="{Binding ShowInstall}" Command="{Binding InstallCommand}"/>
+              <Button Content="Update" Classes="update" Padding="16,7"
+                      IsVisible="{Binding ShowUpdate}" Command="{Binding UpdateCommand}"/>
+              <Button Content="Uninstall" Padding="16,7"
+                      IsVisible="{Binding ShowUninstall}" Command="{Binding UninstallCommand}"/>
+              <Button Content="Cancel" Padding="16,7"
+                      IsVisible="{Binding ShowCancel}" Command="{Binding CancelCommand}"/>
+              <!-- Available whatever else the tile is doing: holding is a policy change, not an
+                   operation. Only meaningful for an installed app. -->
+              <Button Content="{Binding PinLabel}" Padding="16,7"
+                      IsVisible="{Binding IsInstalled}" Command="{Binding TogglePinCommand}"
+                      ToolTip.Tip="A held app keeps its installed version: Update all and the scheduled task skip it, but it still shows when a newer version exists and this pane's Update button still works."/>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Panel>
+    </Border>
+  </Grid>
+</UserControl>

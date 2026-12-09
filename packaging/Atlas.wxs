@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX 5 package for the standalone Atlas App Catalog (Avalonia, self-contained win-x64).
+     Harvests the published payload (Atlas.exe + bundled Atlas.Deploy.exe) from $(var.PublishDir).
+     Built by scripts\package-atlas.ps1:
+       wix build packaging\Atlas.wxs -arch x64 -d Version=X.Y.Z -d PublishDir=.\publish-atlas -bindpath .\publish-atlas -o out\Atlas-X.Y.Z.msi
+     The UpgradeCode is this product line's STABLE identity - it must NEVER change, or every prior
+     install is orphaned.
+     Version is passed per build so the installer sees an upgrade; always bump it (the git tag drives it). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Atlas App Catalog"
+           Manufacturer="Atlas App Catalog"
+           Version="$(var.Version)"
+           UpgradeCode="A7140C25-9E61-4B37-8C2A-3D6F5E8B1A04">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Atlas App Catalog is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Desktop shortcut: on by default, switchable at deploy time with
+           msiexec /i Atlas-X.Y.Z.msi /qn INSTALLDESKTOPSHORTCUT=0
+         The RegistrySearch reads back the choice made last time, so a major upgrade keeps it
+         instead of silently putting the icon back on a machine that opted out. The Value here is
+         only the fallback for a machine that has never recorded one (every build up to 1.2.4). -->
+    <Property Id="INSTALLDESKTOPSHORTCUT" Secure="yes" />
+    <Property Id="REMEMBEREDDESKTOPSHORTCUT" Secure="yes">
+      <RegistrySearch Id="RememberedDesktopShortcut" Root="HKLM"
+                      Key="Software\Atlas\AppCatalog" Name="DesktopShortcut" Type="raw" />
+    </Property>
+
+    <!-- Precedence: what you passed on the command line > what this machine chose last time >
+         the default (on). The search deliberately does NOT write INSTALLDESKTOPSHORTCUT directly:
+         AppSearch overwrites a property that was set on the command line, so searching straight
+         into it makes the remembered value silently beat the operator - verified, an explicit
+         INSTALLDESKTOPSHORTCUT=1 did nothing on a machine recorded as 0. Hence the two-property
+         hop, and conditions that test for an empty string rather than using the property as a
+         bare boolean, since a remembered "0" is falsy in an MSI condition. -->
+    <SetProperty Id="INSTALLDESKTOPSHORTCUT" Action="SetDesktopShortcutFromRemembered"
+                 Value="[REMEMBEREDDESKTOPSHORTCUT]" After="AppSearch" Sequence="both"
+                 Condition="INSTALLDESKTOPSHORTCUT = &quot;&quot; AND REMEMBEREDDESKTOPSHORTCUT &lt;&gt; &quot;&quot;" />
+    <SetProperty Id="INSTALLDESKTOPSHORTCUT" Action="SetDesktopShortcutDefault"
+                 Value="1" After="SetDesktopShortcutFromRemembered" Sequence="both"
+                 Condition="INSTALLDESKTOPSHORTCUT = &quot;&quot;" />
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="DesktopShortcutOptOut" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Atlas App Catalog" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppShortcutDir" Name="Atlas App Catalog" />
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**" />
+    </ComponentGroup>
+
+    <Component Id="StartMenuShortcut" Directory="AppShortcutDir" Guid="*">
+      <Shortcut Id="AppStartMenu" Name="Atlas App Catalog"
+                Target="[INSTALLFOLDER]Atlas.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RemoveFolder Id="AppShortcutDir" On="uninstall" />
+      <RegistryValue Root="HKCU" Key="Software\Atlas\AppCatalog"
+                     Name="installed" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- The icon itself. Its KeyPath records the choice as "1", which is also what the
+         RegistrySearch above reads on the next upgrade. -->
+    <Component Id="DesktopShortcut" Directory="DesktopFolder"
+               Guid="CDE1C8D7-D848-4C64-8607-D534461D208A"
+               Condition="INSTALLDESKTOPSHORTCUT = &quot;1&quot;">
+      <Shortcut Id="AppDesktop" Name="Atlas App Catalog"
+                Target="[INSTALLFOLDER]Atlas.exe" WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Root="HKLM" Key="Software\Atlas\AppCatalog"
+                     Name="DesktopShortcut" Type="string" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- Opting out has to leave a mark too, or the search finds nothing next time and the default
+         puts the icon back. This component is the "0" half of that pair: no shortcut, just the
+         record. Exactly one of the two installs, so the value is never ambiguous. -->
+    <Component Id="DesktopShortcutOptOut" Directory="INSTALLFOLDER"
+               Guid="BED855DD-9B47-4310-91A2-011664DAA06A"
+               Condition="NOT INSTALLDESKTOPSHORTCUT = &quot;1&quot;">
+      <RegistryValue Root="HKLM" Key="Software\Atlas\AppCatalog"
+                     Name="DesktopShortcut" Type="string" Value="0" KeyPath="yes" />
+    </Component>
+  </Package>
+</Wix>

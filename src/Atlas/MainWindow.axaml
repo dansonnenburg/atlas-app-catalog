@@ -1,0 +1,341 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Atlas"
+        xmlns:models="using:Winstall.Models"
+        x:Class="Atlas.MainWindow"
+        x:DataType="vm:AppCatalogViewModel"
+        x:Name="Root"
+        Title="Atlas App Catalog"
+        Icon="/Assets/app.ico"
+        Width="1120" Height="800"
+        MinWidth="1000" MinHeight="560"
+        FontFamily="Inter, Segoe UI, Arial, sans-serif"
+        Background="#0C0E13">
+
+  <Window.Styles>
+    <Style Selector="TextBlock.h1"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Foreground" Value="#F3F4F7"/></Style>
+    <Style Selector="TextBlock.caption"><Setter Property="Foreground" Value="#99A1AD"/><Setter Property="FontSize" Value="12"/></Style>
+    <Style Selector="TextBlock.catHeader"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="#F3F4F7"/></Style>
+    <Style Selector="TextBox.mono"><Setter Property="FontFamily" Value="Cascadia Code,Consolas,Menlo,monospace"/></Style>
+
+    <!-- Accent button, matched to the console's accent so the two apps read as one product. -->
+    <Style Selector="Button.accent">
+      <Setter Property="Background" Value="#6E8BFF"/>
+      <Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="Button.accent:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#8AA2FF"/>
+    </Style>
+
+    <!-- App tile -->
+    <Style Selector="Border.tile">
+      <Setter Property="Width" Value="156"/>
+      <Setter Property="Height" Value="164"/>
+      <Setter Property="Margin" Value="7"/>
+      <Setter Property="Padding" Value="12"/>
+      <Setter Property="CornerRadius" Value="12"/>
+      <Setter Property="Background" Value="#171A22"/>
+      <Setter Property="BorderBrush" Value="#2E333F"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.12"/>
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.12"/>
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.tile:pointerover">
+      <Setter Property="Background" Value="#272D39"/>
+      <Setter Property="BorderBrush" Value="#6E8BFF"/>
+    </Style>
+    <Style Selector="TextBlock.glyph">
+      <Setter Property="FontSize" Value="44"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+    <!-- Light chip behind each official icon so dark logos stay legible on the dark tile. -->
+    <Style Selector="Border.iconchip">
+      <Setter Property="Width" Value="60"/>
+      <Setter Property="Height" Value="60"/>
+      <Setter Property="CornerRadius" Value="13"/>
+      <Setter Property="Background" Value="#F3F4F7"/>
+      <Setter Property="ClipToBounds" Value="True"/>
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.appName">
+      <Setter Property="HorizontalAlignment" Value="Center"/>
+      <Setter Property="TextAlignment" Value="Center"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="MaxLines" Value="2"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.install">
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="Padding" Value="0,4"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="Button.uninstall"><Setter Property="Background" Value="#2E333F"/></Style>
+    <Style Selector="Button.update"><Setter Property="Background" Value="#B45309"/><Setter Property="Foreground" Value="#FFF7ED"/></Style>
+    <Style Selector="TextBlock.status"><Setter Property="Foreground" Value="#99A1AD"/><Setter Property="FontSize" Value="11"/><Setter Property="HorizontalAlignment" Value="Center"/></Style>
+    <Style Selector="TextBlock.status.ok"><Setter Property="Foreground" Value="#45C98B"/></Style>
+    <Style Selector="TextBlock.status.update"><Setter Property="Foreground" Value="#F5B33C"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <!-- The updates chip is a button: clicking it filters the catalog to the outdated apps. It has
+         to be styled rather than inline-set, because the "filter is on" look is a style class and a
+         local value on the Border would outrank it. -->
+    <Style Selector="Button.chip">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.chip /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="Border.updChip">
+      <Setter Property="Background" Value="#2E2616"/>
+      <Setter Property="BorderBrush" Value="#F5B33C"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="9"/>
+      <Setter Property="Padding" Value="10,3"/>
+    </Style>
+    <Style Selector="Border.updChip TextBlock">
+      <Setter Property="Foreground" Value="#F5B33C"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+    <Style Selector="Button.chip:pointerover > Border.updChip">
+      <Setter Property="Background" Value="#3C3119"/>
+    </Style>
+    <!-- Filter on: invert the chip, so it reads as an active filter rather than a count. -->
+    <Style Selector="Border.updChip.on">
+      <Setter Property="Background" Value="#F5B33C"/>
+    </Style>
+    <Style Selector="Border.updChip.on TextBlock">
+      <Setter Property="Foreground" Value="#20170A"/>
+    </Style>
+    <Style Selector="Border.tile.installed"><Setter Property="BorderBrush" Value="#45C98B"/></Style>
+    <Style Selector="Border.tile.outdated"><Setter Property="BorderBrush" Value="#F5B33C"/></Style>
+    <Style Selector="Border.tile.selected"><Setter Property="BorderBrush" Value="#6E8BFF"/><Setter Property="BorderThickness" Value="2"/><Setter Property="Background" Value="#20263A"/></Style>
+  </Window.Styles>
+
+  <DockPanel>
+
+    <!-- Header / search -->
+    <Border DockPanel.Dock="Top" Background="#11141D" Padding="20,16" ClipToBounds="True"
+            BorderBrush="#2E333F" BorderThickness="0,0,0,1">
+      <DockPanel LastChildFill="True">
+        <!-- MaxWidth matters: the strapline was the widest thing in this row (~436px of a 1080px
+             header) and pushed the search box straight over the buttons. Capped and ellipsized. -->
+        <StackPanel DockPanel.Dock="Left" Spacing="1" VerticalAlignment="Center" Margin="0,0,20,0"
+                    MaxWidth="300">
+          <TextBlock Text="Atlas" Classes="h1"/>
+          <TextBlock Text="Search &amp; install across your package managers" Classes="caption"
+                     TextTrimming="CharacterEllipsis"
+                     ToolTip.Tip="Search &amp; install across your package managers"/>
+        </StackPanel>
+        <StackPanel x:Name="HeaderActions" DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" Margin="10,0,0,0">
+          <Button Content="Search" Classes="accent" Command="{Binding SearchCommand}"/>
+          <Button Content="All apps" Command="{Binding ShowCuratedCommand}"
+                  ToolTip.Tip="Show the full catalog of apps we manage."/>
+          <!-- View switch: the package explorer (rail+list+detail) vs the classic tile grid. -->
+          <Border Background="#171A22" BorderBrush="#2E333F" BorderThickness="1" CornerRadius="7" Padding="2">
+            <StackPanel Orientation="Horizontal" Spacing="2">
+              <Button Content="Explorer" Padding="10,4" Command="{Binding ShowExplorerCommand}"
+                      Classes.accent="{Binding ExplorerMode}" ToolTip.Tip="Browse by category with icons and details."/>
+              <Button Content="Grid" Padding="10,4" Command="{Binding ShowGridCommand}"
+                      Classes.accent="{Binding GridMode}" ToolTip.Tip="Classic tile grid."/>
+              <Button Content="Installed" Padding="10,4" Command="{Binding ShowInstalledCommand}"
+                      Classes.accent="{Binding InstalledMode}"
+                      ToolTip.Tip="Everything installed on this PC, catalog or not - with uninstall."/>
+            </StackPanel>
+          </Border>
+          <TextBlock Text="Working…" Classes="caption" VerticalAlignment="Center" IsVisible="{Binding Busy}"/>
+        </StackPanel>
+        <TextBox x:Name="SearchBox" Watermark="Search apps, e.g. vlc" Text="{Binding Query}"
+                 VerticalAlignment="Center" MinWidth="150" MaxWidth="520" HorizontalAlignment="Stretch">
+          <TextBox.KeyBindings>
+            <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}"/>
+          </TextBox.KeyBindings>
+        </TextBox>
+      </DockPanel>
+    </Border>
+
+    <!-- Updates toolbar -->
+    <Border DockPanel.Dock="Top" Background="#0E1016" Padding="20,8" ClipToBounds="True"
+            BorderBrush="#2E333F" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel x:Name="ToolbarActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Content="Check now" Command="{Binding CheckNowCommand}"
+                  ToolTip.Tip="Re-scan installed apps for available updates."/>
+          <Button Content="⚙ Settings" Command="{Binding ShowSettingsPageCommand}"
+                  ToolTip.Tip="Set up automatic background update checks."/>
+          <Button Content="↻ Catalog" Command="{Binding ReloadCatalogCommand}"
+                  ToolTip.Tip="Re-read catalog.json after editing it."/>
+          <Button Content="📂" Command="{Binding OpenCatalogFolderCommand}"
+                  ToolTip.Tip="Open the folder holding catalog.json and settings.json."/>
+        </StackPanel>
+        <WrapPanel x:Name="ToolbarItems" Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+          <WrapPanel.Styles>
+            <!-- WrapPanel has no Spacing, so the gap lives on the children. -->
+            <Style Selector="WrapPanel#ToolbarItems > :is(Control)">
+              <Setter Property="Margin" Value="0,2,12,2"/>
+            </Style>
+          </WrapPanel.Styles>
+          <!-- Source facet: one toggle per package manager present on this device; scopes the search.
+               It lives on this row rather than beside the search box because the header could not fit
+               it - three facets are ~230px, and at the window's 880px minimum that pushed the search
+               box straight over the buttons. -->
+          <TextBlock Text="Sources:" Classes="caption" VerticalAlignment="Center"
+                     IsVisible="{Binding HasMultipleSources}"/>
+          <ItemsControl ItemsSource="{Binding Sources}" VerticalAlignment="Center"
+                        IsVisible="{Binding HasMultipleSources}">
+            <ItemsControl.ItemsPanel>
+              <!-- WrapPanel, so three facets can break across lines instead of forcing one wide item. -->
+              <ItemsPanelTemplate><WrapPanel Orientation="Horizontal"/></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SourceFacet">
+                <CheckBox Content="{Binding DisplayName}" IsChecked="{Binding Enabled}" FontSize="12"
+                          Margin="0,2,10,2"
+                          ToolTip.Tip="Include this package manager in searches."/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <!-- Multi-select: tick apps, then install (or remove) them all at once. Uninstall is
+               deliberately NOT the accent button - it's the destructive one of the pair. -->
+          <Button Content="{Binding InstallSelectedLabel}" Classes="accent"
+                  Command="{Binding InstallSelectedCommand}" IsVisible="{Binding HasSelection}"/>
+          <Button Content="{Binding UninstallSelectedLabel}"
+                  Command="{Binding UninstallSelectedCommand}" IsVisible="{Binding HasSelection}"
+                  ToolTip.Tip="Uninstall every selected app that's installed. Apps that aren't installed are skipped."/>
+          <Button Content="Clear" Command="{Binding ClearSelectionCommand}" IsVisible="{Binding HasSelection}"/>
+
+          <Button Classes="chip" Command="{Binding ToggleUpdatesOnlyCommand}"
+                  IsVisible="{Binding HasUpdates}" ToolTip.Tip="{Binding UpdatesFilterHint}">
+            <Border Classes="updChip" Classes.on="{Binding UpdatesOnly}">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <TextBlock Text="{Binding UpdatesLabel}"/>
+                <!-- Only while filtering: the way back out of the filter is the chip you came in by. -->
+                <TextBlock Text="&#x2715;" IsVisible="{Binding UpdatesOnly}"/>
+              </StackPanel>
+            </Border>
+          </Button>
+          <!-- Held apps badge but are not taken by Update all, so say so next to the count -
+               otherwise "3 updates available" followed by two updates looks like a bug. -->
+          <Border Background="#1E2430" BorderBrush="#7A8699" BorderThickness="1" CornerRadius="9" Padding="10,3"
+                  VerticalAlignment="Center" IsVisible="{Binding HasHeld}"
+                  ToolTip.Tip="Held apps keep their installed version. Update all skips them; each one can still be updated from its own tile.">
+            <TextBlock Text="{Binding HeldLabel}" Foreground="#AEB8C7" FontWeight="SemiBold" FontSize="12"/>
+          </Border>
+          <Button Content="Update all" Classes="update" Command="{Binding UpdateAllCommand}"
+                  IsVisible="{Binding HasUpdates}"/>
+          <TextBlock Text="All apps are up to date." Classes="caption" VerticalAlignment="Center"
+                     IsVisible="{Binding HasNoUpdatesAndNoSelection}"/>
+
+          <!-- The install queue: what it is doing, and a way out of a batch. -->
+          <Border Background="#15202E" BorderBrush="#3A7BBF" BorderThickness="1" CornerRadius="9" Padding="10,3"
+                  VerticalAlignment="Center" IsVisible="{Binding HasActiveOperations}">
+            <TextBlock Text="{Binding QueueSummary}" Foreground="#7FB2E5" FontWeight="SemiBold" FontSize="12"/>
+          </Border>
+          <Button Content="Cancel all" Command="{Binding CancelAllCommand}"
+                  IsVisible="{Binding HasActiveOperations}"
+                  ToolTip.Tip="Cancel every queued and running operation."/>
+        </WrapPanel>
+      </Grid>
+    </Border>
+
+    <!-- Status + collapsible install log -->
+    <Border DockPanel.Dock="Bottom" Background="#11141D" Padding="20,8"
+            BorderBrush="#2E333F" BorderThickness="0,1,0,0">
+      <DockPanel LastChildFill="True">
+        <Button DockPanel.Dock="Right" Content="winget log" Command="{Binding ToggleLogCommand}"/>
+        <TextBlock Text="{Binding StatusMessage}" Classes="caption" VerticalAlignment="Center"
+                   TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+    </Border>
+    <Border DockPanel.Dock="Bottom" Background="#0A0C10" Height="150" IsVisible="{Binding ShowLog}">
+      <TextBox Text="{Binding InstallLog}" IsReadOnly="True" Classes="mono" FontSize="11"
+               AcceptsReturn="True" TextWrapping="NoWrap" Margin="12"
+               Background="Transparent" BorderThickness="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Auto"
+               ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+    </Border>
+
+    <!-- Content area: package explorer (default) or the classic tile grid. -->
+    <Panel>
+    <vm:PackageExplorerView IsVisible="{Binding ExplorerMode}"/>
+    <vm:InstalledAppsView IsVisible="{Binding InstalledMode}"/>
+    <vm:SettingsView IsVisible="{Binding SettingsMode}"/>
+    <!-- Catalog grid: categories -> tiles -->
+    <ScrollViewer Padding="14,10" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding GridMode}">
+      <ItemsControl ItemsSource="{Binding Categories}">
+        <ItemsControl.ItemTemplate>
+          <DataTemplate x:DataType="vm:CatalogCategory">
+            <StackPanel Margin="0,6,0,14">
+              <StackPanel Orientation="Horizontal" Spacing="8" Margin="7,0,0,6">
+                <TextBlock Text="{Binding Name}" Classes="catHeader"/>
+                <Border Background="#272D39" CornerRadius="9" Padding="7,1" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Count}" Classes="caption"/>
+                </Border>
+              </StackPanel>
+
+              <ItemsControl ItemsSource="{Binding Apps}">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:AppTileViewModel">
+                    <Border Classes="tile" Classes.installed="{Binding IsInstalled}" Classes.outdated="{Binding UpdateAvailable}"
+                            Classes.selected="{Binding IsSelected}">
+                      <Panel>
+                        <DockPanel LastChildFill="True">
+                          <Panel DockPanel.Dock="Bottom">
+                            <Button Classes="accent install" Content="Install"
+                                    IsVisible="{Binding ShowInstall}" Command="{Binding InstallCommand}"/>
+                            <Button Classes="install update" Content="Update"
+                                    IsVisible="{Binding ShowUpdate}" Command="{Binding UpdateCommand}"/>
+                            <Button Classes="install uninstall" Content="Uninstall"
+                                    IsVisible="{Binding ShowUninstall}" Command="{Binding UninstallCommand}"/>
+                            <!-- Takes the primary button's place while this app is queued or installing. -->
+                            <Button Classes="install" Content="Cancel"
+                                    IsVisible="{Binding ShowCancel}" Command="{Binding CancelCommand}"/>
+                          </Panel>
+                          <StackPanel VerticalAlignment="Center" Spacing="5" Margin="0,0,0,6">
+                            <Border Classes="iconchip">
+                              <Panel>
+                                <Image Source="{Binding Icon}" Stretch="Uniform" Margin="9" IsVisible="{Binding HasIcon}"/>
+                                <TextBlock Text="{Binding Glyph}" Classes="glyph" FontSize="34"
+                                           VerticalAlignment="Center" IsVisible="{Binding ShowGlyph}"/>
+                                <TextBlock Text="{Binding Monogram}" FontSize="30" FontWeight="SemiBold"
+                                           Foreground="#444B57" HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" IsVisible="{Binding ShowMonogram}"/>
+                              </Panel>
+                            </Border>
+                            <TextBlock Text="{Binding Name}" Classes="appName" ToolTip.Tip="{Binding Id}"/>
+                            <TextBlock Classes="status" Classes.ok="{Binding IsInstalled}" Classes.update="{Binding UpdateAvailable}" Text="{Binding StatusText}"/>
+                          </StackPanel>
+                        </DockPanel>
+                        <!-- Multi-select checkbox (top-left). Tick several, then "Install selected". -->
+                        <CheckBox IsChecked="{Binding IsSelected}" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                  Margin="-2,-2,0,0" ToolTip.Tip="Select for batch install"/>
+                      </Panel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+    </ScrollViewer>
+    </Panel>
+
+  </DockPanel>
+
+</Window>

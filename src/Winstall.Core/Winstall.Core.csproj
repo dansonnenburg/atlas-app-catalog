@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Winstall</RootNamespace>
+    <AssemblyName>Winstall.Core</AssemblyName>
+
+    <Version>0.2.3</Version>
+    <Description>Package-manager engine behind Atlas App Catalog: winget / Chocolatey / Microsoft
+Store / Homebrew / APT search, install, upgrade and uninstall, plus a local PSADT-style deployment
+runner (detect and close blocking apps via Restart Manager, defer and countdown, self-elevation,
+exit-code classification, scheduled checks).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Registry access (IFEO block-execution + uninstall-key install-dir lookup). -->
+    <PackageReference Include="Microsoft.Win32.Registry" Version="5.0.0" />
+  </ItemGroup>
+
+</Project>

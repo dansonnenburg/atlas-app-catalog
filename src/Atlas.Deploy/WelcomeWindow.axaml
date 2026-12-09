@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Atlas.Deploy"
+        x:Class="Atlas.Deploy.WelcomeWindow"
+        x:DataType="vm:WelcomeViewModel"
+        Title="Install"
+        Icon="/Assets/app.ico"
+        Width="520" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        CanResize="False"
+        FontFamily="Inter, Segoe UI, Arial, sans-serif"
+        Background="#0C0E13">
+  <Window.Styles>
+    <Style Selector="Button"><Setter Property="Padding" Value="14,8"/><Setter Property="CornerRadius" Value="6"/></Style>
+    <Style Selector="Button.accent"><Setter Property="Background" Value="#6E8BFF"/><Setter Property="Foreground" Value="#FFFFFF"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  </Window.Styles>
+
+  <StackPanel Margin="24" Spacing="14">
+    <TextBlock Text="{Binding Heading}" FontSize="19" FontWeight="Bold" Foreground="#F3F4F7"/>
+    <TextBlock Text="{Binding Message}" FontSize="13" Foreground="#C8CDD6" TextWrapping="Wrap"/>
+
+    <Border Background="#1E222C" CornerRadius="8" BorderBrush="#2E333F" BorderThickness="1" Padding="14,10">
+      <TextBlock Text="{Binding AppList}" FontSize="14" FontWeight="SemiBold" Foreground="#F5B33C" TextWrapping="Wrap"/>
+    </Border>
+
+    <TextBlock Text="{Binding CountdownLabel}" FontSize="12" Foreground="#99A1AD"/>
+
+    <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+      <Button Content="Cancel" Command="{Binding CancelCommand}"/>
+      <Button Content="{Binding DeferLabel}" Command="{Binding DeferCommand}" IsVisible="{Binding AllowDefer}"/>
+      <Button Content="Close apps &amp; install" Classes="accent" Command="{Binding CloseAppsCommand}"/>
+    </StackPanel>
+  </StackPanel>
+</Window>
