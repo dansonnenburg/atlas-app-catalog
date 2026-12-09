@@ -25,6 +25,19 @@
                       Key="Software\Atlas\AppCatalog" Name="DesktopShortcut" Type="raw" />
     </Property>
 
+    <!-- Builds up to 1.5.0 recorded the choice under a different key. Without this fallback the
+         search above finds nothing on such a machine, the default wins, and an opt-out silently
+         becomes an unwanted desktop icon on the first upgrade. Read-only legacy path: nothing is
+         ever written here, so the value migrates to the key above the moment this build installs. -->
+    <Property Id="LEGACYDESKTOPSHORTCUT" Secure="yes">
+      <RegistrySearch Id="LegacyDesktopShortcut" Root="HKLM"
+                      Key="Software\DanSonnenburg\Atlas" Name="DesktopShortcut" Type="raw" />
+    </Property>
+
+    <SetProperty Id="REMEMBEREDDESKTOPSHORTCUT" Action="SetRememberedFromLegacy"
+                 Value="[LEGACYDESKTOPSHORTCUT]" After="AppSearch" Sequence="both"
+                 Condition="REMEMBEREDDESKTOPSHORTCUT = &quot;&quot; AND LEGACYDESKTOPSHORTCUT &lt;&gt; &quot;&quot;" />
+
     <!-- Precedence: what you passed on the command line > what this machine chose last time >
          the default (on). The search deliberately does NOT write INSTALLDESKTOPSHORTCUT directly:
          AppSearch overwrites a property that was set on the command line, so searching straight
@@ -33,7 +46,7 @@
          hop, and conditions that test for an empty string rather than using the property as a
          bare boolean, since a remembered "0" is falsy in an MSI condition. -->
     <SetProperty Id="INSTALLDESKTOPSHORTCUT" Action="SetDesktopShortcutFromRemembered"
-                 Value="[REMEMBEREDDESKTOPSHORTCUT]" After="AppSearch" Sequence="both"
+                 Value="[REMEMBEREDDESKTOPSHORTCUT]" After="SetRememberedFromLegacy" Sequence="both"
                  Condition="INSTALLDESKTOPSHORTCUT = &quot;&quot; AND REMEMBEREDDESKTOPSHORTCUT &lt;&gt; &quot;&quot;" />
     <SetProperty Id="INSTALLDESKTOPSHORTCUT" Action="SetDesktopShortcutDefault"
                  Value="1" After="SetDesktopShortcutFromRemembered" Sequence="both"
