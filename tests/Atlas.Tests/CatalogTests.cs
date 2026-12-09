@@ -183,8 +183,14 @@ public sealed class CatalogStoreTests : IDisposable
         File.WriteAllText(Path.Combine(_root, CatalogFile.FileName), json);
     }
 
+    private void WriteCustom(string json)
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, CatalogOverlay.FileName), json);
+    }
+
     [Fact]
-    public void First_run_falls_back_to_builtin_and_leaves_a_starter_file_to_edit()
+    public void First_run_uses_the_builtin_list_and_leaves_an_empty_customization_template()
     {
         var store = Store();
 
@@ -193,19 +199,147 @@ public sealed class CatalogStoreTests : IDisposable
         Assert.Equal(CatalogOrigin.Builtin, result.Origin);
         Assert.Equal(Builtin, result.Apps);
         Assert.Null(result.Warning);
-        Assert.True(store.Exists);                       // seeded for next time
-        Assert.True(CatalogFile.Parse(File.ReadAllText(store.Path)).Ok);
+        Assert.True(store.CustomExists);
+        Assert.True(CatalogOverlay.Parse(File.ReadAllText(store.CustomPath)).Ok);
+    }
+
+    /// <summary>The seeded catalog.json is what froze an install at the build that wrote it, so
+    /// first run must NOT write one. The overlay is the editable layer now.</summary>
+    [Fact]
+    public void First_run_does_not_write_a_catalog_file()
+    {
+        var store = Store();
+
+        store.Load();
+
+        Assert.False(store.Exists);
     }
 
     [Fact]
-    public void The_starter_file_contains_the_builtin_apps()
+    public void The_template_adds_no_apps_of_its_own()
     {
         var store = Store();
         store.Load();
 
-        var seeded = CatalogFile.Parse(File.ReadAllText(store.Path));
+        var result = store.Load();   // second run: the template is now on disk
 
-        Assert.Equal(Builtin, seeded.Apps);
+        Assert.Equal(Builtin, result.Apps);
+        Assert.False(result.Overlay!.Changed);
+    }
+
+    /// <summary>Atlas writes the template once and never again - an edited file must survive every
+    /// subsequent launch, which is the whole promise of the overlay.</summary>
+    [Fact]
+    public void An_existing_customization_file_is_never_overwritten()
+    {
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Mine.App", "displayName": "Mine" } ] }""");
+        var store = Store();
+
+        store.Load();
+
+        Assert.Contains("Mine.App", File.ReadAllText(store.CustomPath));
+    }
+
+    [Fact]
+    public void A_customization_file_adds_an_app_to_the_builtin_list()
+    {
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Mine.App", "displayName": "Mine", "category": "Utilities" } ] }""");
+
+        var result = Store().Load();
+
+        Assert.Equal(3, result.Apps.Count);
+        Assert.Equal("Mine.App", result.Apps[^1].WingetId);    // appended, base order kept
+        Assert.Equal(1, result.Overlay!.Added);
+    }
+
+    [Fact]
+    public void A_customization_file_overrides_only_the_fields_it_names()
+    {
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Builtin.One", "displayName": "Renamed", "pinned": true } ] }""");
+
+        var result = Store().Load();
+
+        var app = Assert.Single(result.Apps, a => a.WingetId == "Builtin.One");
+        Assert.Equal("Renamed", app.DisplayName);
+        Assert.True(app.Pinned);
+        Assert.Equal("Utilities", app.Category);              // inherited, not blanked
+        Assert.Equal(2, result.Apps.Count);                   // overridden in place, not appended
+        Assert.Equal(1, result.Overlay!.Overridden);
+    }
+
+    [Fact]
+    public void A_customization_file_removes_a_builtin_app()
+    {
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Builtin.Two", "remove": true } ] }""");
+
+        var result = Store().Load();
+
+        Assert.Equal("Builtin.One", Assert.Single(result.Apps).WingetId);
+        Assert.Equal(1, result.Overlay!.Removed);
+    }
+
+    /// <summary>A customization file is allowed to outlive the app it was written for.</summary>
+    [Fact]
+    public void Removing_an_app_that_is_not_there_is_not_an_error()
+    {
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Gone.App", "remove": true } ] }""");
+
+        var result = Store().Load();
+
+        Assert.Equal(Builtin, result.Apps);
+        Assert.Null(result.Warning);
+    }
+
+    [Fact]
+    public void A_customization_file_layers_over_a_catalog_file_not_the_builtin_list()
+    {
+        WriteCatalog("""{ "version": 1, "apps": [ { "wingetId": "Mine.App", "displayName": "Mine" } ] }""");
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Extra.App", "displayName": "Extra" } ] }""");
+
+        var result = Store().Load();
+
+        Assert.Equal(CatalogOrigin.File, result.Origin);
+        Assert.Equal(new[] { "Mine.App", "Extra.App" }, result.Apps.Select(a => a.WingetId));
+    }
+
+    [Fact]
+    public void A_broken_customization_file_keeps_the_base_catalog_and_explains_why()
+    {
+        WriteCustom("{ oops");
+
+        var result = Store().Load();
+
+        Assert.Equal(Builtin, result.Apps);
+        Assert.Contains(CatalogOverlay.FileName, result.Warning);
+    }
+
+    /// <summary>Removing everything is a mistake, not an instruction - the same judgement an empty
+    /// catalog.json gets.</summary>
+    [Fact]
+    public void A_customization_file_that_empties_the_catalog_is_ignored()
+    {
+        WriteCustom("""
+            { "version": 1, "apps": [
+              { "wingetId": "Builtin.One", "remove": true },
+              { "wingetId": "Builtin.Two", "remove": true } ] }
+            """);
+
+        var result = Store().Load();
+
+        Assert.Equal(Builtin, result.Apps);
+        Assert.Contains("no apps at all", result.Warning);
+    }
+
+    [Fact]
+    public void A_new_app_with_no_name_is_skipped_and_counted()
+    {
+        WriteCustom("""{ "version": 1, "apps": [ { "wingetId": "Nameless.App" } ] }""");
+
+        var result = Store().Load();
+
+        Assert.Equal(Builtin, result.Apps);
+        Assert.Equal(1, result.Overlay!.Skipped);
+        Assert.Contains("Skipped 1", result.Warning);
     }
 
     [Fact]
@@ -244,6 +378,46 @@ public sealed class CatalogStoreTests : IDisposable
 
         Assert.Equal(CatalogOrigin.File, result.Origin);
         Assert.Contains("Skipped 1", result.Warning);
+    }
+}
+
+/// <summary>The example file shipped in docs/ is copied by hand into %APPDATA% by anyone adopting
+/// the feature, so a typo in it is a support problem. Tested like code.</summary>
+public class ExampleCustomizationFileTests
+{
+    private static readonly IReadOnlyList<CuratedApp> Base = new[]
+    {
+        new CuratedApp("Spotify.Spotify", "Spotify", "Media", "S", "spotify"),
+        new CuratedApp("Syncthing.Syncthing", "Syncthing", "Utilities", "Y", "syncthing"),
+    };
+
+    private static (IReadOnlyList<CuratedApp> Apps, CatalogOverlayStats Stats) Merged()
+    {
+        var parsed = CatalogOverlay.Parse(File.ReadAllText("example-catalog.custom.json"));
+        Assert.True(parsed.Ok, parsed.Error);
+        return CatalogOverlay.Apply(Base, parsed.Rows);
+    }
+
+    [Fact]
+    public void It_parses_despite_the_comments_that_explain_it()
+    {
+        var (_, stats) = Merged();
+        Assert.Equal(0, stats.Skipped);
+    }
+
+    [Fact]
+    public void It_demonstrates_all_four_verbs()
+    {
+        var (apps, stats) = Merged();
+
+        Assert.Equal(2, stats.Added);        // Blender, LightBurn
+        Assert.Equal(1, stats.Overridden);   // Spotify's category
+        Assert.Equal(1, stats.Removed);      // Syncthing
+
+        Assert.True(Assert.Single(apps, a => a.WingetId == "LightBurnSoftware.LightBurn").Pinned);
+        Assert.Equal("Media & music", Assert.Single(apps, a => a.WingetId == "Spotify.Spotify").Category);
+        Assert.Equal("spotify", Assert.Single(apps, a => a.WingetId == "Spotify.Spotify").IconKey);  // inherited
+        Assert.DoesNotContain(apps, a => a.WingetId == "Syncthing.Syncthing");
     }
 }
 
@@ -457,59 +631,22 @@ public class BuiltinCatalogTests
         Assert.True(dupes.Count == 0, $"Duplicate ids: {string.Join(", ", dupes)}");
     }
 
+    /// <summary>The starter set ships nothing held. A hold is one person's policy about one
+    /// machine, and it belongs in their catalog.custom.json - not in a list every install gets.
+    /// This is the test that keeps a personal decision from riding along in a release.</summary>
     [Fact]
-    public void Includes_curseforge()
+    public void No_app_ships_held()
     {
-        var app = Assert.Single(CuratedAppCatalog.Builtin, a => a.DisplayName == "CurseForge");
-        Assert.Equal("Overwolf.CurseForge", app.WingetId);   // verified with winget show --exact
-        Assert.Equal("Gaming", app.Category);
+        var pinned = CuratedAppCatalog.Builtin.Where(a => a.Pinned).Select(a => a.WingetId).ToList();
+        Assert.True(pinned.Count == 0, $"Ships pinned: {string.Join(", ", pinned)}");
     }
 
-    /// <summary>The apps added in the 1.3 catalog sweep. Each id was confirmed with `winget show --id &lt;id&gt; --exact` before it went in; this test
-    /// is the record of that, so a later typo or a drive-by rename gets caught.</summary>
-    [Theory]
-    [InlineData("Google.Chrome", "Browsers")]
-    [InlineData("Mumble.Mumble.Client", "Communication")]
-    [InlineData("XBMCFoundation.Kodi", "Media")]
-    [InlineData("Apple.iTunes", "Media")]
-    [InlineData("Avidemux.Avidemux", "Media")]
-    [InlineData("GuinpinSoft.MakeMKV", "Media")]
-    [InlineData("ByteDance.CapCut", "Media")]
-    [InlineData("PDFsam.PDFsam", "Office & productivity")]
-    [InlineData("OpenAI.ChatGPT", "Office & productivity")]
-    [InlineData("Malwarebytes.Malwarebytes", "Security")]
-    [InlineData("OpenJS.NodeJS", "Developer")]
-    [InlineData("GitHub.cli", "Developer")]
-    [InlineData("Microsoft.VisualStudio.2022.Community", "Developer")]
-    [InlineData("SUSE.RancherDesktop", "Developer")]
-    [InlineData("Rustlang.Rustup", "Developer")]
-    [InlineData("JRSoftware.InnoSetup", "Developer")]
-    [InlineData("WerWolv.ImHex", "Developer")]
-    [InlineData("Google.PlatformTools", "Developer")]
-    [InlineData("AutoHotkey.AutoHotkey", "Utilities")]
-    [InlineData("rocksdanister.LivelyWallpaper", "Utilities")]
-    [InlineData("flux.flux", "Utilities")]
-    [InlineData("LizardByte.Sunshine", "Utilities")]
-    [InlineData("Hass.Agent", "Utilities")]
-    [InlineData("joncampbell123.DOSBox-X", "Utilities")]
-    [InlineData("darktable.darktable", "Maker & creative")]
-    [InlineData("KDE.digiKam", "Maker & creative")]
-    [InlineData("dotPDN.PaintDotNet", "Maker & creative")]
-    [InlineData("FreeCAD.FreeCAD", "Maker & creative")]
-    [InlineData("Ultimaker.Cura", "Maker & creative")]
-    [InlineData("Adobe.CreativeCloud", "Maker & creative")]
-    [InlineData("Silhouette.SilhouetteStudio", "Maker & creative")]
-    [InlineData("Carbide3D.CarbideCreate", "Maker & creative")]
-    [InlineData("EpicGames.EpicGamesLauncher", "Gaming")]
-    [InlineData("Blizzard.BattleNet", "Gaming")]
-    [InlineData("ElectronicArts.EADesktop", "Gaming")]
-    [InlineData("MedalB.V.Medal", "Gaming")]
-    [InlineData("Google.PlayGames", "Gaming")]
-    public void Includes_the_app_found_on_the_fleet(string id, string category)
+    /// <summary>Kept deliberately short: the starter set is a first-run impression, not a catalog.
+    /// If this fails because the list grew, the right fix is usually a customization file.</summary>
+    [Fact]
+    public void Stays_a_starter_set_rather_than_a_curated_collection()
     {
-        var app = Assert.Single(CuratedAppCatalog.Builtin,
-            a => string.Equals(a.WingetId, id, StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(category, app.Category);
+        Assert.InRange(CuratedAppCatalog.Builtin.Count, 10, 40);
     }
 
     /// <summary>Every category stays non-empty and known - a typo'd category string would otherwise

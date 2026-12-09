@@ -34,6 +34,33 @@ public sealed class CuratedAppDto
     /// file, which has no such field, simply means "not pinned" rather than failing the row.</summary>
     public bool? Pinned { get; set; }
 
+    /// <summary>Drop this app from the catalog. Only meaningful in a customization file, where a
+    /// row names an app Atlas ships and says what to do with it; in a plain catalog.json a row IS
+    /// the app, so there is nothing to remove it from and the flag is ignored.</summary>
+    public bool? Remove { get; set; }
+
+    /// <summary>Overlay this row onto an app the catalog already has: only the fields PRESENT here
+    /// change, everything else is inherited. Field-level rather than whole-row replacement because
+    /// a row that only renames an app must not also clear its icon, its category and its hold -
+    /// the common edit is one field, and the surprising outcome is the rest silently resetting.
+    ///
+    /// Empty string is treated as absent, so "glyph": "" cannot blank a tile by accident. Clearing
+    /// a field deliberately is the one thing this cannot express; remove the app and add it back.</summary>
+    public CuratedApp ApplyTo(CuratedApp app) => app with
+    {
+        DisplayName = Or(DisplayName, app.DisplayName),
+        Category = Or(Category, app.Category),
+        Glyph = Or(Glyph, app.Glyph),
+        IconKey = Or(IconKey, app.IconKey),
+        Source = Or(Source, app.Source),
+        Vendor = Or(Vendor, app.Vendor),
+        AboutUrl = Or(AboutUrl, app.AboutUrl),
+        Pinned = Pinned ?? app.Pinned,
+    };
+
+    private static string Or(string? value, string fallback) =>
+        string.IsNullOrWhiteSpace(value) ? fallback : value.Trim();
+
     /// <summary>A row is usable if it has an id to install and a name to show. Everything else has a
     /// sensible default.</summary>
     public CuratedApp? ToApp()

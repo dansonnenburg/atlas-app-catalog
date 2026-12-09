@@ -36,16 +36,17 @@ you.
   vendor's own uninstall semantics.
 - **Close-apps / defer install UX.** `Atlas.Deploy.exe` is a PSADT-style runner that detects an app
   blocking its own upgrade via the Windows Restart Manager and offers to close it, or defer.
-- **An editable catalog.** `catalog.json` in `%APPDATA%`, reloadable from the toolbar — adding an
-  app is an edit, not a rebuild.
+- **Your apps, not someone else's.** Atlas ships a deliberately small starter set; your own
+  catalog lives in a customization file that Atlas never writes to, so it survives every upgrade.
+  Add, rename, re-categorise, hold or remove any app — an edit, not a rebuild.
 
 ## Install
 
 Grab the MSI from the [latest release](../../releases/latest) and run it:
 
 ```powershell
-msiexec /i Atlas-1.5.0.msi /qn /norestart                            # Start menu + desktop icon
-msiexec /i Atlas-1.5.0.msi /qn /norestart INSTALLDESKTOPSHORTCUT=0   # Start menu only
+msiexec /i Atlas-1.6.0.msi /qn /norestart                            # Start menu + desktop icon
+msiexec /i Atlas-1.6.0.msi /qn /norestart INSTALLDESKTOPSHORTCUT=0   # Start menu only
 ```
 
 The desktop-shortcut choice is **remembered** — it is recorded under
@@ -85,7 +86,7 @@ single or multi-select uninstall.
 dotnet build Atlas.sln -c Release           # all three projects
 dotnet test tests\Atlas.Tests               # 306 unit tests
 .\scripts\Build-Atlas.ps1                   # self-contained exe -> artifacts\Atlas\
-.\scripts\package-atlas.ps1 -Version 1.5.0  # the MSI -> out\
+.\scripts\package-atlas.ps1 -Version 1.6.0  # the MSI -> out\
 ```
 
 Packaging additionally needs the WiX 5 CLI:
@@ -135,42 +136,73 @@ pending".
 
 ## The catalog
 
-The curated list is `%APPDATA%\Atlas\catalog.json`. On first run Atlas writes the list compiled
-into the build as a starter file, so adding or removing an app is an edit rather than a rebuild.
-**Catalog** in the toolbar re-reads it without restarting; the folder button opens the directory.
+The catalog loads in two layers.
+
+**The starter set** is compiled into the build: 25 common Windows apps, nothing held, no personal
+picks. It is what a stranger sees on first run, and it keeps moving with each release.
+
+**Your customization file** is `%APPDATA%\Atlas\catalog.custom.json`, layered on top. Atlas writes an
+empty, commented template there the first time it runs and **never touches the file again**, so
+your edits survive every upgrade while the list underneath stays current. **Catalog** in the
+toolbar re-reads it without restarting; the folder button opens the directory.
+
+Every row is matched on `wingetId`, case-insensitively, and does one of three things:
+
+| In the file | What happens |
+| --- | --- |
+| An id Atlas does not ship | **Added** to the catalog. `displayName` is required; everything else is optional. |
+| An id Atlas does ship | **Overridden** field by field - only the fields you list change, so renaming an app does not clear its icon. |
+| `"remove": true` | **Dropped** from the catalog. Removing an id that isn't there is a no-op, not an error. |
 
 ```json
 {
   "version": 1,
   "apps": [
-    {
-      "wingetId": "OBSProject.OBSStudio",
-      "displayName": "OBS Studio",
-      "category": "Media",
-      "glyph": "(an emoji, or omit it)",
-      "iconKey": "obs-studio",
-      "source": "winget",
-      "vendor": "OBS Project",
-      "aboutUrl": "https://obsproject.com"
-    }
+    { "wingetId": "BlenderFoundation.Blender", "displayName": "Blender", "category": "Maker & creative" },
+    { "wingetId": "LightBurnSoftware.LightBurn", "displayName": "LightBurn", "pinned": true },
+    { "wingetId": "Spotify.Spotify", "category": "Media & music" },
+    { "wingetId": "Syncthing.Syncthing", "remove": true }
   ]
 }
 ```
 
-Only `wingetId` and `displayName` are required. `category` defaults to `Other`, `source` to
-`winget` (use `msstore` for a Store app), and the rest are optional. `iconKey` names a PNG from the
-bundled pack in `src/Atlas/Assets/icons`; without one the tile falls back to `glyph`. Comments and
-trailing commas are allowed, and unknown fields are ignored.
+A fuller, commented example is in [`docs/example-catalog.custom.json`](docs/example-catalog.custom.json)
+- copy it to `%APPDATA%\Atlas\` and edit. Field reference:
+
+| Field | Meaning |
+| --- | --- |
+| `wingetId` | The package id. Verify it with `winget show --id <id> --exact` before adding it - Atlas never guesses ids. Required. |
+| `displayName` | The name on the tile. Required when adding a new app. |
+| `category` | Any string; a new one becomes a new section, appended after the existing ones. Defaults to `Other`. |
+| `glyph` | An emoji, used when there is no bundled icon. |
+| `iconKey` | Names a PNG from the bundled pack in `src/Atlas/Assets/icons` - e.g. `"blender"`. |
+| `source` | `winget` (default) or `msstore`. |
+| `vendor`, `aboutUrl` | Shown in the detail pane. |
+| `pinned` | `true` holds the app: it still badges, but no automatic path will update it. |
+| `remove` | `true` drops an app Atlas ships. |
+
+Comments and trailing commas are allowed, and unknown fields are ignored.
 
 Atlas is deliberately hard to break here:
 
-- A row with no id or no name is skipped, and the status line says how many were skipped.
-- A file that is malformed, empty, or yields no usable apps is ignored entirely and the built-in
-  list is used instead — the status line says why.
-- A file whose `version` is newer than the build understands is refused rather than half-read.
+- A row with no id is skipped, as is a new app with no name, and the status line says how many.
+- A file that is malformed, or whose `version` is newer than the build understands, is ignored
+  entirely in favour of the layer below it - the status line says why.
+- A customization file that would leave **no apps at all** is treated as a mistake and ignored, so
+  a stray `remove` cannot empty the store.
 
-The status line always names which catalog is in use, so a mistake shows up as a message rather
-than as apps silently going missing.
+The status line always names what is in use - `25 apps from the built-in catalog plus
+catalog.custom.json (12 added, 1 changed)` - so a mistake shows up as a message rather than as apps
+silently going missing.
+
+### catalog.json, the older full-replacement file
+
+A `%APPDATA%\Atlas\catalog.json` is still read if one exists, and **replaces** the starter set outright
+rather than layering over it; the customization file is then applied on top of that. Earlier
+versions of Atlas seeded this file from the built-in list on first run. That is no longer done,
+because a seeded copy stops tracking the shipped catalog the moment it is written - which is
+exactly what the customization file exists to fix. If you have one, you can keep it, or move its
+apps into `catalog.custom.json` and delete it.
 
 Written glyphs come out as escaped surrogate pairs (`"\ud83c\udfa5"`); that is just how
 `System.Text.Json` writes astral-plane characters. Pasting a real emoji into the file works too.
@@ -328,10 +360,12 @@ Hold or release an app from its detail pane in Explorer. Holds live in `settings
 `pins`, as plain winget ids (no `@version` form — holding is version-independent by definition;
 skipping one bad release is what an exclusion entry is for).
 
-**LightBurn ships held.** The default travels in the catalog (`"pinned": true`), and a one-time,
-versioned migration seeds it into `settings.json` on machines that already have one — otherwise it
-would only ever reach brand-new installs. The migration only ever *adds*, never removes a hold you
-set, and never re-adds one you deliberately released. Unholding sticks.
+**A hold can travel as catalog data.** Put `"pinned": true` on an app in your customization file
+and it ships held to every machine that reads it; a one-time, versioned migration seeds it into
+`settings.json` on machines that already have one, otherwise it would only ever reach brand-new
+installs. The migration only ever *adds*, never removes a hold you set, and never re-adds one you
+deliberately released. Unholding sticks. The starter set holds nothing - a hold is a decision about
+one machine, so it belongs in your file, not in everyone's build.
 
 ## Settings
 
@@ -363,7 +397,8 @@ install fails.
 
 | Path | Contents |
 | --- | --- |
-| `%APPDATA%\Atlas\catalog.json` | The editable app catalog. Seeded from the built-in list on first run. |
+| `%APPDATA%\Atlas\catalog.custom.json` | Your catalog customizations. Created empty on first run, never written to again. |
+| `%APPDATA%\Atlas\catalog.json` | Optional full replacement for the built-in list. Not created by Atlas. |
 | `%APPDATA%\Atlas\settings.json` | Schedule, auto-install, holds, exclusions, last-check state. |
 | `%APPDATA%\Atlas\atlas.log` | The levelled log; rotated to `atlas.old.log` at 5 MB. |
 | `%APPDATA%\Atlas\scheduled-update.log` | One line per scheduled run. |

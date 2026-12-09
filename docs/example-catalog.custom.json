@@ -1,0 +1,45 @@
+{
+  // Example customization file. Copy to %APPDATA%\Atlas\catalog.custom.json and edit.
+  //
+  // Everything here is layered OVER the catalog Atlas ships with, matched on "wingetId"
+  // (case-insensitive). Atlas never writes to this file, so it survives every upgrade.
+  "version": 1,
+  "apps": [
+    // 1. Add an app Atlas does not ship. "wingetId" and "displayName" are the only required
+    //    fields; verify the id first with:  winget show --id <id> --exact
+    {
+      "wingetId": "BlenderFoundation.Blender",
+      "displayName": "Blender",
+      "category": "Maker & creative",
+      "glyph": "🧱",
+      "vendor": "Blender Foundation",
+      "aboutUrl": "https://www.blender.org"
+    },
+
+    // 2. Add an app and HOLD it: it still badges when a new version lands, and the Update button
+    //    still works, but "Update all" and the scheduled task will never touch it.
+    {
+      "wingetId": "LightBurnSoftware.LightBurn",
+      "displayName": "LightBurn",
+      "category": "Maker & creative",
+      "glyph": "🔥",
+      "pinned": true
+    },
+
+    // 3. Change one field of an app Atlas does ship. Only the fields named here change - the
+    //    icon, category and the rest are inherited.
+    {
+      "wingetId": "Spotify.Spotify",
+      "category": "Media & music"
+    },
+
+    // 4. Drop an app you do not want in the catalog at all.
+    {
+      "wingetId": "Syncthing.Syncthing",
+      "remove": true
+    }
+
+    // Add a "source": "msstore" to an app that comes from the Microsoft Store, and an
+    // "iconKey" naming any PNG bundled under src/Atlas/Assets/icons to give it real art.
+  ]
+}

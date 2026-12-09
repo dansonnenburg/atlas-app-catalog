@@ -4,28 +4,57 @@ using Xunit;
 namespace Atlas.Tests;
 
 /// <summary>Where the default pins are read FROM. This is the part that is easy to get wrong and
-/// impossible to notice: %APPDATA%\Atlas\catalog.json is seeded once and never refreshed, so on
-/// every existing install the "loaded catalog" is an older build's list. A default pin read only
-/// from there would reach brand-new installs and nobody else - which is precisely how a catalog
-/// change went invisible on the dev machine before.</summary>
+/// impossible to notice.
+///
+/// Two sources, because either can be stale. The compiled-in list is the shipped policy. The
+/// loaded catalog is the merged one - base plus %APPDATA%\Atlas\catalog.custom.json - and since
+/// the starter set ships nothing held, a hold now normally arrives from there. A machine whose
+/// catalog.json predates a pin would miss it if only the loaded catalog were read; a hold written
+/// in a customization file would be missed if only the compiled list were read. Hence the
+/// union.</summary>
+[Collection(CatalogCollection.Name)]
 public class PinMigrationSourceTests
 {
     [Fact]
-    public void The_defaults_come_from_the_compiled_in_list_not_just_the_loaded_catalog()
+    public void A_hold_written_in_a_customization_file_is_honoured()
     {
-        // Simulate a machine whose catalog.json predates the pin: same app, Pinned = false.
+        var custom = new[]
+        {
+            new CuratedApp("LightBurnSoftware.LightBurn", "LightBurn", "Maker & creative", "L",
+                "", "winget", "", "", true),
+            new CuratedApp("VideoLAN.VLC", "VLC", "Media", "V"),
+        };
+        CuratedAppCatalog.Apply(custom);
+        try
+        {
+            Assert.Contains("LightBurnSoftware.LightBurn", PinMigration.DefaultPinnedIds());
+            Assert.DoesNotContain("VideoLAN.VLC", PinMigration.DefaultPinnedIds());
+        }
+        finally
+        {
+            CuratedAppCatalog.Apply(CuratedAppCatalog.Builtin);
+        }
+    }
+
+    /// <summary>The compiled list is still read, so a default pin added to a future build reaches a
+    /// machine whose own catalog file predates it. The starter set has no pins today, which is why
+    /// this test supplies one rather than naming a real app.</summary>
+    [Fact]
+    public void The_compiled_in_list_is_a_source_too_even_when_the_loaded_catalog_lacks_the_pin()
+    {
+        var shipped = new[]
+        {
+            new CuratedApp("Contoso.Held", "Held", "Other", "H", "", "winget", "", "", true),
+        };
         var stale = new[]
         {
-            new CuratedApp("LightBurnSoftware.LightBurn", "LightBurn", "Maker & creative", "L"),
-            new CuratedApp("VideoLAN.VLC", "VLC", "Media", "V"),
+            new CuratedApp("Contoso.Held", "Held", "Other", "H"),   // same app, not pinned
         };
         CuratedAppCatalog.Apply(stale);
         try
         {
-            Assert.False(CuratedAppCatalog.All.Single(a => a.WingetId.StartsWith("LightBurn")).Pinned);
-
-            // Still found, because Builtin carries the shipped policy.
-            Assert.Contains("LightBurnSoftware.LightBurn", PinMigration.DefaultPinnedIds());
+            Assert.False(CuratedAppCatalog.All.Single().Pinned);
+            Assert.Contains("Contoso.Held", PinMigration.DefaultPinnedIds(shipped));
         }
         finally
         {
@@ -34,29 +63,29 @@ public class PinMigrationSourceTests
     }
 
     [Fact]
-    public void A_user_pinned_app_in_their_own_catalog_file_is_honoured_too()
+    public void The_starter_set_contributes_no_default_pins()
     {
-        var custom = new[]
-        {
-            new CuratedApp("Contoso.Thing", "Thing", "Other", "T", "", "winget", "", "", true),
-        };
-        CuratedAppCatalog.Apply(custom);
-        try
-        {
-            var defaults = PinMigration.DefaultPinnedIds().ToList();
-            Assert.Contains("Contoso.Thing", defaults);                  // from the file
-            Assert.Contains("LightBurnSoftware.LightBurn", defaults);    // from the build
-        }
-        finally
-        {
-            CuratedAppCatalog.Apply(CuratedAppCatalog.Builtin);
-        }
+        CuratedAppCatalog.Apply(CuratedAppCatalog.Builtin);
+        Assert.Empty(PinMigration.DefaultPinnedIds());
     }
 
     [Fact]
     public void The_same_app_pinned_in_both_places_is_listed_once()
     {
-        var defaults = PinMigration.DefaultPinnedIds().ToList();
-        Assert.Equal(defaults.Count, defaults.Distinct(System.StringComparer.OrdinalIgnoreCase).Count());
+        var both = new[]
+        {
+            new CuratedApp("Contoso.Held", "Held", "Other", "H", "", "winget", "", "", true),
+        };
+        CuratedAppCatalog.Apply(both);
+        try
+        {
+            var defaults = PinMigration.DefaultPinnedIds(both).ToList();
+            Assert.Equal(defaults.Count, defaults.Distinct(System.StringComparer.OrdinalIgnoreCase).Count());
+            Assert.Single(defaults);
+        }
+        finally
+        {
+            CuratedAppCatalog.Apply(CuratedAppCatalog.Builtin);
+        }
     }
 }

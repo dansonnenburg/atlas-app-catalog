@@ -543,7 +543,14 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         var count = CuratedAppCatalog.All.Count;
         var load = CuratedAppCatalog.LastLoad;
         var source = load?.Origin == CatalogOrigin.File ? "catalog.json" : "the built-in catalog";
-        var baseLine = $"{count} apps from {source}. Search to find more.";
+
+        // Name the overlay only when it actually did something, so an untouched template never
+        // adds noise - but when it HAS changed the catalog, say so, because a missing app is
+        // otherwise indistinguishable from a bug.
+        var custom = load?.Overlay?.Describe() is { Length: > 0 } d
+            ? $" plus {CatalogOverlay.FileName} ({d})"
+            : "";
+        var baseLine = $"{count} apps from {source}{custom}. Search to find more.";
         return load?.Warning is { Length: > 0 } warning ? $"{baseLine} {warning}" : baseLine;
     }
 

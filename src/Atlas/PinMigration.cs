@@ -77,14 +77,15 @@ public static class PinMigration
 
     /// <summary>The ids that ship pinned by default.
     ///
-    /// Reads <see cref="CuratedAppCatalog.Builtin"/> as well as the loaded catalog, and this is the
-    /// crux: the loaded catalog is usually the user's own %APPDATA%\Atlas\catalog.json, which is
-    /// written once and then never updated, so it predates any pin added to a later build. Relying
-    /// on the loaded catalog alone means a new default pin reaches only brand-new installs - the
-    /// exact trap that made a 47-app catalog change invisible on this machine. Builtin carries the
-    /// shipped policy; All additionally honours an app the user pinned by editing the file.</summary>
-    public static IEnumerable<string> DefaultPinnedIds() =>
-        CuratedAppCatalog.Builtin.Concat(CuratedAppCatalog.All)
+    /// Reads <see cref="CuratedAppCatalog.Builtin"/> as well as the loaded catalog, because the two
+    /// carry different policy and either can be stale. Builtin is the shipped default. All is the
+    /// merged catalog, which is where a HOLD normally lives now that the starter set pins nothing:
+    /// `"pinned": true` in catalog.custom.json. A machine with an old catalog.json predates any pin
+    /// added to a later build - relying on the loaded catalog alone means a new default pin reaches
+    /// brand-new installs and nobody else, the exact trap that made a 47-app catalog change
+    /// invisible on this machine.</summary>
+    public static IEnumerable<string> DefaultPinnedIds(IReadOnlyList<CuratedApp>? shipped = null) =>
+        (shipped ?? CuratedAppCatalog.Builtin).Concat(CuratedAppCatalog.All)
             .Where(a => a.Pinned)
             .Select(a => a.WingetId)
             .Distinct(StringComparer.OrdinalIgnoreCase);

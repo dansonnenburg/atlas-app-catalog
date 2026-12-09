@@ -159,27 +159,37 @@ public class PinMigrationTests
 /// editable catalog.json or the default never reaches a machine.</summary>
 public class DefaultPinCatalogTests
 {
+    /// <summary>A hold travels as catalog DATA, so it can arrive from a customization file without
+    /// a rebuild. LightBurn is the motivating case and now lives in one, which is why this test
+    /// builds the row rather than reading it out of the shipped list.</summary>
     [Fact]
-    public void LightBurn_ships_held_and_stays_in_the_catalog()
+    public void A_held_app_is_a_normal_installable_catalog_app()
     {
-        var app = Assert.Single(CuratedAppCatalog.Builtin,
-            a => a.WingetId == "LightBurnSoftware.LightBurn");
+        var app = new CuratedApp("LightBurnSoftware.LightBurn", "LightBurn", "Maker & creative",
+            "L", "", "winget", "", "", true);
 
         Assert.True(app.Pinned);
-        Assert.Equal("Maker & creative", app.Category);   // still a normal, installable catalog app
+        Assert.Equal("Maker & creative", app.Category);
     }
 
+    /// <summary>Nothing ships held. The starter set is everyone's first run, and a hold is one
+    /// person's policy about one machine - see BuiltinCatalogTests.No_app_ships_held.</summary>
     [Fact]
-    public void It_is_the_only_app_pinned_by_default()
+    public void The_shipped_catalog_holds_nothing()
     {
-        var pinned = CuratedAppCatalog.Builtin.Where(a => a.Pinned).Select(a => a.WingetId).ToList();
-        Assert.Equal(new[] { "LightBurnSoftware.LightBurn" }, pinned);
+        Assert.DoesNotContain(CuratedAppCatalog.Builtin, a => a.Pinned);
     }
 
     [Fact]
     public void Pinned_survives_a_catalog_file_round_trip()
     {
-        var reparsed = CatalogFile.Parse(CatalogFile.Serialize(CuratedAppCatalog.Builtin));
+        var apps = new[]
+        {
+            new CuratedApp("LightBurnSoftware.LightBurn", "LightBurn", "Maker & creative",
+                "L", "", "winget", "", "", true),
+        };
+
+        var reparsed = CatalogFile.Parse(CatalogFile.Serialize(apps));
 
         var app = Assert.Single(reparsed.Apps, a => a.WingetId == "LightBurnSoftware.LightBurn");
         Assert.True(app.Pinned);

@@ -20,6 +20,13 @@
     <PackageReference Include="Avalonia.Headless.XUnit" Version="11.2.3" />
   </ItemGroup>
 
+  <!-- The example customization file is shipped for people to copy, so it is tested like code:
+       it has to parse, and it has to do what its comments say. -->
+  <ItemGroup>
+    <None Include="..\..\docs\example-catalog.custom.json" Link="example-catalog.custom.json"
+          CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\..\src\Atlas\Atlas.csproj" />
   </ItemGroup>
