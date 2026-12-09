@@ -52,4 +52,16 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "v${{ steps.v.outputs.version }}" "out/Atlas-${{ steps.v.outputs.version }}.msi" --clobber
+        # Pushing a tag does not create a release, so `gh release upload` alone fails with
+        # "release not found" on any tag whose release was not made by hand first - which is
+        # every tag pushed from a terminal. Create it if it is missing, then upload.
+        run: |
+          $tag = "v${{ steps.v.outputs.version }}"
+          $msi = "out/Atlas-${{ steps.v.outputs.version }}.msi"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --notes-from-tag
+            if ($LASTEXITCODE -ne 0) { throw "Could not create release $tag" }
+          }
+          gh release upload $tag $msi --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not attach $msi to $tag" }
