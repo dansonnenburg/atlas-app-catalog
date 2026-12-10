@@ -9,11 +9,16 @@ namespace Atlas.Tests;
 /// <summary>An app installed for all users cannot be updated by an unelevated winget, and until this
 /// feature nothing said so.
 ///
-/// The failure was invisible from winget's output: unelevated winget can only install per-user, so it
-/// passes <c>MSIINSTALLPERUSER=1</c>, and an MSI whose app is already installed machine-wide refuses
-/// in its own launch conditions (1603 -&gt; <c>0x8A150049</c>). Atlas reported "winget reported error
-/// 0x8A150049" six times in a row and left the user with no idea that one UAC prompt was the fix.
-/// Verified on five machine-scope MSI apps 2026-12-09; <c>--scope machine</c> does not help.</summary>
+/// The failure was invisible from winget's output: winget passes <c>MSIINSTALLPERUSER=1</c> for a
+/// manifest that declares no scope, and an MSI whose app is already installed machine-wide refuses in
+/// its own launch conditions (1603 -&gt; <c>0x8A150049</c>). Atlas reported "winget reported error
+/// 0x8A150049" six times in a row and explained nothing.
+///
+/// Measured on five machine-scope WiX apps, 2026-12-09/10: plain upgrade 1603; <c>--scope machine</c>
+/// 1603; <b>elevated</b> and plain, still 1603 (the log shows <c>AdminUser = 1</c> AND
+/// <c>MSIINSTALLPERUSER = 1</c>); elevated with <c>--custom "ALLUSERS=1 MSIINSTALLPERUSER="</c>, all
+/// five exit 0. Elevation alone is not the fix - the override is, and elevation is its
+/// precondition.</summary>
 public class ElevationScopeTests
 {
     /// <summary>Elevated, nothing is out of reach - so the check must not claim otherwise, or an
@@ -36,17 +41,50 @@ public class ElevationScopeTests
     /// update.</summary>
     [Fact]
     public void An_app_that_is_not_installed_is_not_machine_scoped() =>
-        Assert.False(MachineScopeDetector.IsMachineScoped("Atlas Test No Such App 7f3a1c"));
+        Assert.False(MachineScopeDetector.IsMachineScopedMsi("Atlas Test No Such App 7f3a1c"));
+
+    /// <summary>The override is what actually lands the update, so it must be exactly the pair that
+    /// was measured to work - and must never be handed to an app that does not need it, where
+    /// ALLUSERS=1 would change where the app installs.</summary>
+    [Fact]
+    public void Only_a_machine_scope_msi_gets_the_all_users_override()
+    {
+        Assert.Empty(MachineScopeDetector.AllUsersOverrideFor("Atlas Test No Such App 7f3a1c"));
+        Assert.Empty(MachineScopeDetector.AllUsersOverrideFor(null));
+
+        foreach (var name in MachineScopeDetector.MachineOnlyMsiDisplayNames())
+        {
+            Assert.Equal(
+                new[] { "--custom", "ALLUSERS=1 MSIINSTALLPERUSER=" },
+                MachineScopeDetector.AllUsersOverrideFor(name));
+            break;
+        }
+    }
+
+    /// <summary>The override has to reach the command line winget is actually given, and last, since
+    /// msiexec takes the final value of a repeated property.</summary>
+    [Fact]
+    public void The_override_is_appended_to_the_upgrade_arguments()
+    {
+        var plain = InstalledPackagesService.BuildUpgradeArguments("Foo.Bar");
+        var withOverride = InstalledPackagesService.BuildUpgradeArguments(
+            "Foo.Bar", new[] { "--custom", "ALLUSERS=1 MSIINSTALLPERUSER=" });
+
+        Assert.DoesNotContain("--custom", plain);
+        Assert.Equal(plain.Count + 2, withOverride.Count);
+        Assert.Equal("--custom", withOverride[^2]);
+        Assert.Equal("ALLUSERS=1 MSIINSTALLPERUSER=", withOverride[^1]);
+    }
 
     /// <summary>The bulk scan backs the per-app check, so the two must agree. Whatever this machine
     /// actually has installed, every name the set reports has to pass the single-app predicate.</summary>
     [Fact]
     public void The_bulk_scan_agrees_with_the_per_app_check()
     {
-        var names = MachineScopeDetector.MachineOnlyDisplayNames();
+        var names = MachineScopeDetector.MachineOnlyMsiDisplayNames();
 
         foreach (var name in names)
-            Assert.True(MachineScopeDetector.IsMachineScoped(name), name);
+            Assert.True(MachineScopeDetector.IsMachineScopedMsi(name), name);
     }
 
     /// <summary>"Update all" must leave these alone. Queueing them is what produced a wall of
@@ -73,16 +111,21 @@ public class ElevationScopeTests
         Assert.False(ActionResult.Ok("done").Skipped);
     }
 
-    /// <summary>The two codes behind the real-world failures. Before this they fell through to
-    /// "winget reported error 0x8A150049", which names the problem to nobody.</summary>
+    /// <summary>The two codes behind the real-world failures. Before this they both fell through to
+    /// "winget reported error 0x...", which names the problem to nobody.
+    ///
+    /// They are NOT the same fault, and an earlier version of this test asserted they were: both said
+    /// "needs administrator". 0x8A150030 turned out to be Blender's orphaned installer registration -
+    /// the ARP entry survived but the Windows Installer product did not, so msiexec /X returns 1605
+    /// and no amount of elevation helps. Each code now describes its own cause.</summary>
     [Theory]
-    [InlineData(unchecked((int)0x8A150049))]
-    [InlineData(unchecked((int)0x8A150030))]
-    public void The_elevation_codes_say_what_to_do(int code)
+    [InlineData(unchecked((int)0x8A150049), "administrator")]
+    [InlineData(unchecked((int)0x8A150030), "registration")]
+    public void The_failure_codes_say_what_is_actually_wrong(int code, string expected)
     {
         var text = WingetExitCodes.Describe(code);
 
-        Assert.Contains("administrator", text);
+        Assert.Contains(expected, text);
         Assert.DoesNotContain("0x", text);
     }
 

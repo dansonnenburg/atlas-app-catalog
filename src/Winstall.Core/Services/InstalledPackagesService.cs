@@ -92,17 +92,24 @@ public sealed class InstalledPackagesService
         return map;
     }
 
-    /// <summary>Builds the winget argv for a silent exact upgrade. Pure + static for unit testing.</summary>
-    public static IReadOnlyList<string> BuildUpgradeArguments(string id)
+    /// <summary>Builds the winget argv for a silent exact upgrade. Pure + static for unit testing.
+    ///
+    /// <paramref name="extra"/> carries per-app arguments the caller worked out from the machine - in
+    /// practice <see cref="MachineScopeDetector.AllUsersOverrideFor"/>, which is what makes a
+    /// machine-scope MSI upgrade land at all. It goes last so it wins where msiexec takes the final
+    /// value of a repeated property.</summary>
+    public static IReadOnlyList<string> BuildUpgradeArguments(string id, IEnumerable<string>? extra = null)
     {
         if (string.IsNullOrWhiteSpace(id) || id.Any(char.IsWhiteSpace))
             throw new ArgumentException("A winget package id must be a single non-empty token.", nameof(id));
 
-        return new List<string>
+        var args = new List<string>
         {
             "upgrade", "--id", id, "--exact", "--silent",
             "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
         };
+        if (extra is not null) args.AddRange(extra);
+        return args;
     }
 
     /// <summary>Runs a silent `winget upgrade --id &lt;id&gt;`, streaming progress to <paramref name="log"/>.
@@ -113,9 +120,16 @@ public sealed class InstalledPackagesService
     {
         if (package is null) return ActionResult.Fail("No package selected.");
 
-        log($"winget upgrade --id {package.Id} --exact --silent");
+        // Worked out from the uninstall registry, not from the manifest: winget's own output never
+        // reveals that a machine-wide MSI needs ALLUSERS=1, it just returns 0x8A150049.
+        var extra = OperatingSystem.IsWindows()
+            ? MachineScopeDetector.AllUsersOverrideFor(package.Name)
+            : Array.Empty<string>();
+
+        log($"winget upgrade --id {package.Id} --exact --silent" +
+            (extra.Count > 0 ? " --custom \"ALLUSERS=1 MSIINSTALLPERUSER=\"" : ""));
         int code;
-        try { code = await RunWingetAsync(BuildUpgradeArguments(package.Id), log, ct); }
+        try { code = await RunWingetAsync(BuildUpgradeArguments(package.Id, extra), log, ct); }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {

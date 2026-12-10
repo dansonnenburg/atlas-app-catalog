@@ -209,7 +209,11 @@ public sealed class LocalDeploymentRunner
         var id = spec.WingetId ?? "";
         return spec.Operation switch
         {
-            DeployOperation.Upgrade => InstalledPackagesService.BuildUpgradeArguments(id),
+            DeployOperation.Upgrade => InstalledPackagesService.BuildUpgradeArguments(
+                id,
+                OperatingSystem.IsWindows()
+                    ? MachineScopeDetector.AllUsersOverrideFor(spec.DisplayName)
+                    : null),
             DeployOperation.Uninstall => InstalledPackagesService.BuildUninstallArguments(id),
             _ => LocalInstallService.BuildInstallArguments(id, spec.WingetSource),
         };

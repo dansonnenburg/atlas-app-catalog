@@ -23,11 +23,13 @@ public static class WingetExitCodes
     /// (close the app and retry) or it needs elevation.</summary>
     public const int ShellExecInstallFailed = unchecked((int)0x8A150006);
 
-    /// <summary>MSI_INSTALL_FAILED: msiexec ran and returned a failure. Verified 2026-12-09 on five
-    /// machine-scope MSI apps, where the cause was always the same: unelevated winget can only install
-    /// per-user, so it passes <c>MSIINSTALLPERUSER=1</c>, and an MSI whose app is already installed for
-    /// all users refuses in its launch conditions with 1603. Nothing in winget's own output says
-    /// "elevation", which is why this code needs spelling out.</summary>
+    /// <summary>MSI_INSTALL_FAILED: msiexec ran and returned a failure. Verified 2026-12-09/10 on five
+    /// machine-scope MSI apps, where the cause was always the same: winget passes
+    /// <c>MSIINSTALLPERUSER=1</c> for a manifest that declares no scope - even when elevated - and an
+    /// MSI whose app is already installed for all users refuses in its launch conditions with 1603.
+    /// Neither elevation nor <c>--scope machine</c> changes it; <c>ALLUSERS=1 MSIINSTALLPERUSER=</c>
+    /// does. Nothing in winget's own output hints at any of that, which is why this needs spelling
+    /// out.</summary>
     public const int MsiInstallFailed = unchecked((int)0x8A150049);
 
     /// <summary>EXEC_UNINSTALL_COMMAND_FAILED: the package's uninstall command failed. Seen during an
@@ -56,9 +58,9 @@ public static class WingetExitCodes
         ShellExecInstallFailed =>
             "The installer failed to run (often because the app's files are still in use, or it needs elevation).",
         MsiInstallFailed =>
-            "The installer refused to run. If the app is installed for all users, Atlas needs administrator rights to update it.",
+            "The installer refused to run. An app installed for all users can only be updated by an Atlas running as administrator.",
         UninstallCommandFailed =>
-            "Removing the old version failed. If the app is installed for all users, Atlas needs administrator rights to update it.",
+            "Removing the old version failed. This usually means the old version's installer registration is gone, so Windows cannot remove it - installing the new version directly is the way past it.",
         _ when IsWingetCode(code) => $"winget reported error 0x{(uint)code:X8}.",
         _ => $"exit code {code}.",
     };

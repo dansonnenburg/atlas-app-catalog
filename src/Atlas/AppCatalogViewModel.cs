@@ -265,10 +265,11 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
             return (NeedsAdminCount > 0, NeedsElevationForChocolatey) switch
             {
                 (true, true) =>
-                    $"Atlas is not running as administrator. {apps} installed for all users and cannot be updated, " +
-                    "and Chocolatey installs and updates will fail.",
+                    $"Atlas is not running as administrator. {apps} installed for all users and cannot be " +
+                    "updated until it is, and Chocolatey installs and updates will fail.",
                 (true, false) =>
-                    $"Atlas is not running as administrator, so {apps} installed for all users and cannot be updated.",
+                    $"Atlas is not running as administrator, so {apps} installed for all users and cannot " +
+                    "be updated until it is.",
                 _ =>
                     "Chocolatey is installed, but Atlas is not running as administrator - Chocolatey installs " +
                     "and updates will fail until it is.",
@@ -773,10 +774,11 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         try
         {
             var sameVersion = 0;
-            // One registry pass for the whole catalog, and only when it can matter: elevated, nothing
-            // is blocked, so the scan is pure cost.
-            var machineOnly = OperatingSystem.IsWindows() && !Elevation.IsElevated
-                ? MachineScopeDetector.MachineOnlyDisplayNames()
+            // One registry pass for the whole catalog. Needed whether or not we are elevated: when we
+            // are, the same apps still need the ALLUSERS override to install; when we are not, they
+            // cannot be updated at all and the rows have to say so.
+            var machineOnly = OperatingSystem.IsWindows()
+                ? MachineScopeDetector.MachineOnlyMsiDisplayNames()
                 : null;
             foreach (var t in _tiles)
             {
@@ -799,6 +801,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
                 // which is what the registry is keyed by; the catalog's display name is a label we
                 // chose and need not match. Prefer winget's, fall back to ours.
                 t.NeedsAdminToUpdate = machineOnly is not null
+                                       && !Elevation.IsElevated
                                        && t.UpdateAvailable
                                        && IsWingetFamilySource(t.Source)
                                        && machineOnly.Contains(up?.Name ?? t.Name);
