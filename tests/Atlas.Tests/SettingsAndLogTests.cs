@@ -157,6 +157,28 @@ public class ScheduleSettingsMappingTests
     [Fact]
     public void Catch_up_is_on_by_default() =>
         Assert.True(new AppCatalogSettings().ToScheduleOptions().StartWhenAvailable);
+
+    /// <summary>Chocolatey will not run unelevated at all, so an unattended install run has to hold
+    /// admin - there is nobody at the keyboard to answer a UAC prompt at 02:00.</summary>
+    [Fact]
+    public void An_unattended_install_run_is_elevated() =>
+        Assert.True(new AppCatalogSettings { AutoInstall = true }.ToScheduleOptions().Elevated);
+
+    /// <summary>Notify-only needs no rights, so it does not get them - neither in the unsplit
+    /// single-task shape nor as the split-out check task.</summary>
+    [Fact]
+    public void A_notify_only_run_is_not_elevated()
+    {
+        Assert.False(new AppCatalogSettings { AutoInstall = false }.ToScheduleOptions().Elevated);
+        Assert.False(new AppCatalogSettings { AutoInstall = true }.ToCheckScheduleOptions().Elevated);
+    }
+
+    /// <summary>Elevation only reaches the task through the registration XML, so it has to force that
+    /// path. Nothing today can make NeedsXml false, but a later default change must not silently drop
+    /// admin rights from the install task.</summary>
+    [Fact]
+    public void Elevation_forces_the_xml_registration_path() =>
+        Assert.True(new ScheduleOptions { Elevated = true, ExecutionTimeLimit = null }.NeedsXml);
 }
 
 public class AtlasLogTests

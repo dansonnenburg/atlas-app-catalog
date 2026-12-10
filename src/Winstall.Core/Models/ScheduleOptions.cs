@@ -29,7 +29,7 @@ public sealed record ScheduleOptions
     public TimeSpan? ExecutionTimeLimit { get; init; } = TimeSpan.FromHours(2);
 
     /// <summary>True when any option needs more than the flag-based registration can express.</summary>
-    public bool NeedsXml => RunWhetherLoggedOn || StartWhenAvailable || ExecutionTimeLimit is not null;
+    public bool NeedsXml => RunWhetherLoggedOn || StartWhenAvailable || Elevated || ExecutionTimeLimit is not null;
 
     public static ScheduleOptions Default => new();
 }

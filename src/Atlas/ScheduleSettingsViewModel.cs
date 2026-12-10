@@ -168,7 +168,7 @@ public partial class ScheduleSettingsViewModel : ObservableObject
             {
                 var check = await _scheduler.RegisterAsync(
                     exe, settings.ToCheckSchedule(), AtlasConstants.UpdateTaskName,
-                    AtlasConstants.CheckUpdatesArg, options);
+                    AtlasConstants.CheckUpdatesArg, settings.ToCheckScheduleOptions());
                 if (!check.Success) ScheduleStatus = $"Check task: {check.Message} {check.Details}".Trim();
             }
             else

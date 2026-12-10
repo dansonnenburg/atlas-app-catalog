@@ -4,6 +4,8 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -228,6 +230,43 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     {
         Surface = CatalogSurface.Installed;
         await Installed.EnsureLoadedAsync();
+    }
+
+    /// <summary>Chocolatey is on this box but Atlas cannot drive it, because choco needs administrator
+    /// rights and this process has none. Worth saying up front: unelevated, every choco operation
+    /// fails the same way - a warning, a 20-second "do you want to continue?" that nothing answers,
+    /// then "Chocolatey actions require an elevated process". -y does not answer that prompt. Better
+    /// to say so once, here, than to let each package fail with a wall of text.</summary>
+    public bool NeedsElevationForChocolatey =>
+        !Elevation.IsElevated &&
+        _registry.Available.Any(s => string.Equals(s.Id, "chocolatey", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The banner is a one-off, not a nag: dismissing it hides it for this run only, so the
+    /// next launch still tells you if choco is still out of reach.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowElevationNotice))]
+    private bool elevationNoticeDismissed;
+
+    public bool ShowElevationNotice => NeedsElevationForChocolatey && !ElevationNoticeDismissed;
+
+    [RelayCommand]
+    private void DismissElevationNotice() => ElevationNoticeDismissed = true;
+
+    /// <summary>Start an elevated Atlas and stand down. Only closes this instance once the new one is
+    /// actually starting: Atlas holds a single-instance slot, so exiting first and THEN having the UAC
+    /// prompt declined would leave the user with no window at all.</summary>
+    [RelayCommand]
+    private void RestartElevated()
+    {
+        if (!Elevation.TryRelaunchElevated())
+        {
+            StatusMessage = "Atlas was not restarted - administrator rights were declined or unavailable.";
+            return;
+        }
+
+        AtlasLog.Info("Restarting with administrator rights, so Chocolatey can be used.");
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+            desktop.Shutdown();
     }
 
     /// <summary>Scheduled-update settings (shown in the gear panel).</summary>

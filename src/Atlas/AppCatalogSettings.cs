@@ -161,12 +161,20 @@ public sealed class AppCatalogSettings
 
     public int LastUpdateCount { get; set; }
 
-    /// <summary>The scheduler options these settings ask for. Shared by both tasks.</summary>
+    /// <summary>The scheduler options for the task that does the work. Elevated exactly when it will
+    /// actually install something: Chocolatey refuses to run at all without administrator rights, so
+    /// an unelevated unattended run would fail every choco package silently, in the middle of the
+    /// night, with nobody there to answer the UAC prompt the interactive app can offer.</summary>
     public ScheduleOptions ToScheduleOptions() => new()
     {
         RunWhetherLoggedOn = RunWhetherLoggedOn,
         StartWhenAvailable = StartWhenAvailable,
+        Elevated = AutoInstall,
     };
+
+    /// <summary>Options for the lighter notify-only check task: the same, minus the elevation. Asking
+    /// what is outdated needs no rights, and a task that only ever reads should not hold admin.</summary>
+    public ScheduleOptions ToCheckScheduleOptions() => ToScheduleOptions() with { Elevated = false };
 
     /// <summary>The cadence for the notify-only check task, when it is split out.</summary>
     public CollectSchedule ToCheckSchedule() => new()

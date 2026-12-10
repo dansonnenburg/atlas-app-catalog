@@ -123,6 +123,34 @@ public class ViewSmokeTests
         Assert.Equal(CatalogSurface.Grid, catalog.Surface);
     }
 
+    /// <summary>The elevation banner is a one-off notice, not a nag. Whether it shows at all depends
+    /// on this machine (is choco here, are we elevated), so assert the part that is ours: dismissing
+    /// hides it, and it never shows once dismissed.</summary>
+    [AvaloniaFact]
+    public void Dismissing_the_elevation_notice_hides_it()
+    {
+        var catalog = new AppCatalogViewModel();
+
+        catalog.DismissElevationNoticeCommand.Execute(null);
+
+        Assert.True(catalog.ElevationNoticeDismissed);
+        Assert.False(catalog.ShowElevationNotice);
+    }
+
+    /// <summary>The banner has to be a real docked row in the window, not something the XAML silently
+    /// dropped - it is the only path to the elevated restart.</summary>
+    [AvaloniaFact]
+    public void The_window_carries_the_elevation_notice_row()
+    {
+        var window = new MainWindow { DataContext = new AppCatalogViewModel() };
+        window.Show();
+        window.Measure(new Size(1200, 800));
+        window.Arrange(new Rect(0, 0, 1200, 800));
+
+        Assert.NotNull(window.FindControl<Border>("ElevationNotice"));
+        window.Close();
+    }
+
     /// <summary>The gear is a toggle: in from a browse surface, back out from settings.</summary>
     [AvaloniaFact]
     public void The_settings_button_toggles_in_and_out()

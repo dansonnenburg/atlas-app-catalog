@@ -270,6 +270,29 @@
       </Grid>
     </Border>
 
+    <!-- Chocolatey needs an elevated process. Unelevated, every choco operation dies the same way
+         (warning, a 20-second prompt nothing answers, "Chocolatey actions require an elevated
+         process"), so say it once up front and offer the single UAC prompt that fixes it. Docked
+         below the toolbar rather than inside it: the header/toolbar row has broken twice from
+         crowding and HeaderLayoutTests guards its geometry. -->
+    <Border x:Name="ElevationNotice" DockPanel.Dock="Top" Background="#2E2616" Padding="20,10"
+            BorderBrush="#F5B33C" BorderThickness="0,0,0,1"
+            IsVisible="{Binding ShowElevationNotice}">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
+                    Margin="12,0,0,0">
+          <Button Content="Restart as administrator" Classes="accent"
+                  Command="{Binding RestartElevatedCommand}"
+                  ToolTip.Tip="Start Atlas again with administrator rights and close this window."/>
+          <Button Classes="chip" Content="✕" Command="{Binding DismissElevationNoticeCommand}"
+                  ToolTip.Tip="Hide this for now. It returns next time Atlas starts."/>
+        </StackPanel>
+        <TextBlock Foreground="#F5B33C" FontSize="12" VerticalAlignment="Center"
+                   TextWrapping="Wrap"
+                   Text="Chocolatey is installed, but Atlas is not running as administrator - Chocolatey installs and updates will fail until it is."/>
+      </DockPanel>
+    </Border>
+
     <!-- Status + collapsible install log -->
     <Border DockPanel.Dock="Bottom" Background="#11141D" Padding="20,8"
             BorderBrush="#2E333F" BorderThickness="0,1,0,0">
