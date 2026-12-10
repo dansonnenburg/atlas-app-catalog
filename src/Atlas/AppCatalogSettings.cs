@@ -23,6 +23,39 @@ public sealed class AppCatalogSettings
     /// <summary>Apply updates automatically on a scheduled check. Default OFF - notify-only.</summary>
     public bool AutoInstall { get; set; }
 
+    // Pane sizes the user dragged. Stored as plain doubles rather than a GridLength so the JSON stays
+    // readable and hand-editable, and clamped on read: a size saved from one window can be absurd on
+    // another (a smaller screen, a different DPI), and a pane restored at 4px or 2000px wide reads as
+    // a broken app with no way back. Defaults are the values these panes shipped with.
+
+    /// <summary>Height of the install-log pane, in px.</summary>
+    public double LogPaneHeight { get; set; } = DefaultLogPaneHeight;
+
+    /// <summary>Width of the package explorer's category rail, in px.</summary>
+    public double ExplorerRailWidth { get; set; } = DefaultExplorerRailWidth;
+
+    /// <summary>Width of the package explorer's detail pane, in px.</summary>
+    public double ExplorerDetailWidth { get; set; } = DefaultExplorerDetailWidth;
+
+    public const double DefaultLogPaneHeight = 150;
+    public const double DefaultExplorerRailWidth = 210;
+    public const double DefaultExplorerDetailWidth = 320;
+
+    /// <summary>Keep a restored pane size usable. A dragged size is only meaningful in the window it
+    /// came from, so anything outside a sane band falls back to the default rather than being trusted
+    /// - including NaN, which is what a hand-edited or truncated JSON value can parse to.</summary>
+    public static double ClampPaneSize(double value, double @default, double min, double max) =>
+        double.IsNaN(value) || double.IsInfinity(value) || value < min || value > max ? @default : value;
+
+    public double EffectiveLogPaneHeight =>
+        ClampPaneSize(LogPaneHeight, DefaultLogPaneHeight, 60, 900);
+
+    public double EffectiveExplorerRailWidth =>
+        ClampPaneSize(ExplorerRailWidth, DefaultExplorerRailWidth, 120, 600);
+
+    public double EffectiveExplorerDetailWidth =>
+        ClampPaneSize(ExplorerDetailWidth, DefaultExplorerDetailWidth, 200, 800);
+
     /// <summary>Hours between notify-only update checks, when the check task is split from the
     /// install task. Four hours matches what PatchMyPC defaults to and is cheap: one `winget
     /// upgrade` plus one call per other manager.</summary>

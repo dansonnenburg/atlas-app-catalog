@@ -125,6 +125,17 @@
     <Style Selector="Border.updChip.on TextBlock">
       <Setter Property="Foreground" Value="#20170A"/>
     </Style>
+    <!-- Drag handles. Deliberately thin and quiet until hovered: they sit on existing 1px borders,
+         so a heavy handle would read as a second divider. 6px is the smallest that is still easy to
+         grab with a mouse. -->
+    <Style Selector="GridSplitter">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="MinWidth" Value="0"/>
+      <Setter Property="MinHeight" Value="0"/>
+    </Style>
+    <Style Selector="GridSplitter:pointerover">
+      <Setter Property="Background" Value="#3A7BBF"/>
+    </Style>
     <Style Selector="Border.tile.installed"><Setter Property="BorderBrush" Value="#45C98B"/></Style>
     <Style Selector="Border.tile.outdated"><Setter Property="BorderBrush" Value="#F5B33C"/></Style>
     <Style Selector="Border.tile.selected"><Setter Property="BorderBrush" Value="#6E8BFF"/><Setter Property="BorderThickness" Value="2"/><Setter Property="Background" Value="#20263A"/></Style>
@@ -302,16 +313,37 @@
                    TextTrimming="CharacterEllipsis"/>
       </DockPanel>
     </Border>
-    <Border DockPanel.Dock="Bottom" Background="#0A0C10" Height="150" IsVisible="{Binding ShowLog}">
-      <TextBox Text="{Binding InstallLog}" IsReadOnly="True" Classes="mono" FontSize="11"
-               AcceptsReturn="True" TextWrapping="NoWrap" Margin="12"
-               Background="Transparent" BorderThickness="0"
-               ScrollViewer.HorizontalScrollBarVisibility="Auto"
-               ScrollViewer.VerticalScrollBarVisibility="Auto"/>
-    </Border>
+    <!-- Content + log, in one Grid so the log pane can be dragged.
+         The log used to be a Border docked Bottom at a fixed Height="150"; a GridSplitter can only
+         resize Grid rows, so the content area and the log now share a Grid and the splitter sits
+         between them. LogRowHeight collapses to 0 while the log is hidden, so a closed log leaves no
+         gap above the status bar - the splitter hides with it, so there is no handle to grab either. -->
+    <Grid x:Name="ContentAndLog">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*"/>
+        <RowDefinition Height="Auto"/>
+        <!-- TwoWay: GridSplitter writes the dragged size onto this definition, and that write is the
+             only way the new size reaches the view model and the settings file. -->
+        <RowDefinition Height="{Binding LogRowHeight, Mode=TwoWay}"/>
+      </Grid.RowDefinitions>
+
+      <GridSplitter Grid.Row="1" x:Name="LogSplitter"
+                    ResizeDirection="Rows" Height="6" HorizontalAlignment="Stretch"
+                    IsVisible="{Binding ShowLog}"
+                    DoubleTapped="OnSplitterDoubleTapped"
+                    ToolTip.Tip="Drag to resize the log. Double-click to reset every pane."/>
+
+      <Border Grid.Row="2" Background="#0A0C10" IsVisible="{Binding ShowLog}"
+              BorderBrush="#2E333F" BorderThickness="0,1,0,0">
+        <TextBox Text="{Binding InstallLog}" IsReadOnly="True" Classes="mono" FontSize="11"
+                 AcceptsReturn="True" TextWrapping="NoWrap" Margin="12"
+                 Background="Transparent" BorderThickness="0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto"/>
+      </Border>
 
     <!-- Content area: package explorer (default) or the classic tile grid. -->
-    <Panel>
+    <Panel Grid.Row="0">
     <vm:PackageExplorerView IsVisible="{Binding ExplorerMode}"/>
     <vm:InstalledAppsView IsVisible="{Binding InstalledMode}"/>
     <vm:SettingsView IsVisible="{Binding SettingsMode}"/>
@@ -378,6 +410,7 @@
       </ItemsControl>
     </ScrollViewer>
     </Panel>
+    </Grid>
 
   </DockPanel>
 

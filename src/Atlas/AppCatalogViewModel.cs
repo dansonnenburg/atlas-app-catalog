@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -297,6 +298,106 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
             desktop.Shutdown();
     }
 
+    // ---- Draggable pane sizes -------------------------------------------------------------------
+    //
+    // Bound TwoWay to the Grid row/column definitions the splitters sit between: Avalonia's
+    // GridSplitter writes the new size straight onto the RowDefinition/ColumnDefinition, so a OneWay
+    // binding would be silently overwritten and never reach the settings file. The setters are the
+    // only place a dragged size is persisted.
+    //
+    // GridLength is the type the definitions want; the settings file keeps plain doubles, so the
+    // conversion lives here rather than leaking pixels into the JSON schema.
+
+    private double _logPaneHeight;
+    private double _explorerRailWidth;
+    private double _explorerDetailWidth;
+
+    /// <summary>Height of the log pane, as the Grid row wants it - and <c>0</c> while the log is
+    /// hidden, so a collapsed log leaves no gap above the status bar. Resizing a hidden pane is
+    /// ignored rather than persisted: the drag handle is hidden with it, so any value arriving then
+    /// came from layout, not from the user.</summary>
+    public GridLength LogRowHeight
+    {
+        get => ShowLog ? new GridLength(_logPaneHeight) : new GridLength(0);
+        set
+        {
+            if (!ShowLog || value.IsAuto || value.IsStar) return;
+            SetPaneSize(ref _logPaneHeight, value.Value, nameof(LogRowHeight),
+                h => _settings.LogPaneHeight = h);
+        }
+    }
+
+    public GridLength ExplorerRailWidth
+    {
+        get => new(_explorerRailWidth);
+        set
+        {
+            if (value.IsAuto || value.IsStar) return;
+            SetPaneSize(ref _explorerRailWidth, value.Value, nameof(ExplorerRailWidth),
+                w => _settings.ExplorerRailWidth = w);
+        }
+    }
+
+    public GridLength ExplorerDetailWidth
+    {
+        get => new(_explorerDetailWidth);
+        set
+        {
+            if (value.IsAuto || value.IsStar) return;
+            SetPaneSize(ref _explorerDetailWidth, value.Value, nameof(ExplorerDetailWidth),
+                w => _settings.ExplorerDetailWidth = w);
+        }
+    }
+
+    /// <summary>Store a dragged size and persist it. A drag produces a stream of values, so this is
+    /// deliberately cheap and silent: no rescan, no status message, and a save failure is logged once
+    /// rather than interrupting the drag.</summary>
+    private void SetPaneSize(ref double field, double value, string propertyName, Action<double> onSettings)
+    {
+        if (double.IsNaN(value) || double.IsInfinity(value) || Math.Abs(field - value) < 0.5) return;
+
+        field = value;
+        onSettings(value);
+        OnPropertyChanged(propertyName);
+        SavePaneSizes();
+    }
+
+    private void SavePaneSizes()
+    {
+        try { new AppCatalogSettingsStore().Save(_settings); }
+        catch (Exception ex) { AtlasLog.Warn($"Could not save pane sizes: {ex.Message}"); }
+    }
+
+    /// <summary>Put every pane back to the size it shipped with. Bound to a double-click on any
+    /// splitter, which is the conventional way out of a layout you have dragged into a corner - and
+    /// the only way back once a pane is dragged to its minimum.</summary>
+    [RelayCommand]
+    private void ResetPaneSizes()
+    {
+        _logPaneHeight = AppCatalogSettings.DefaultLogPaneHeight;
+        _explorerRailWidth = AppCatalogSettings.DefaultExplorerRailWidth;
+        _explorerDetailWidth = AppCatalogSettings.DefaultExplorerDetailWidth;
+
+        _settings.LogPaneHeight = _logPaneHeight;
+        _settings.ExplorerRailWidth = _explorerRailWidth;
+        _settings.ExplorerDetailWidth = _explorerDetailWidth;
+
+        OnPropertyChanged(nameof(LogRowHeight));
+        OnPropertyChanged(nameof(ExplorerRailWidth));
+        OnPropertyChanged(nameof(ExplorerDetailWidth));
+        SavePaneSizes();
+        StatusMessage = "Pane sizes reset.";
+    }
+
+    /// <summary>Load the saved pane sizes through the clamp, so a size from another window or a
+    /// hand-edited file cannot restore the app into an unusable layout.</summary>
+    private void LoadPaneSizes()
+    {
+        _logPaneHeight = _settings.EffectiveLogPaneHeight;
+        _explorerRailWidth = _settings.EffectiveExplorerRailWidth;
+        _explorerDetailWidth = _settings.EffectiveExplorerDetailWidth;
+    }
+
     /// <summary>Scheduled-update settings (shown in the gear panel).</summary>
     public ScheduleSettingsViewModel Schedule { get; } = new();
 
@@ -307,7 +408,11 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     [ObservableProperty] private bool busy;
     [ObservableProperty] private string statusMessage = "";
     [ObservableProperty] private string installLog = "";
-    [ObservableProperty] private bool showLog;
+    /// <summary>Notifies LogRowHeight: hiding the log collapses its row to 0, and showing it again
+    /// restores the dragged height, so the pane does not leave a gap when closed.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LogRowHeight))]
+    private bool showLog;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasUpdates))]
@@ -389,6 +494,8 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
 
         foreach (var s in _registry.Available)
             Sources.Add(new SourceFacet(s.Id, s.DisplayName, this));
+
+        LoadPaneSizes();
 
         CuratedAppCatalog.Load();
         ShowCurated();
@@ -1070,6 +1177,12 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     public void ApplySettings(AppCatalogSettings settings)
     {
         _settings = settings;
+        // The settings object is replaced wholesale, so the cached pane sizes would otherwise be
+        // written back from a stale copy on the next drag.
+        LoadPaneSizes();
+        OnPropertyChanged(nameof(LogRowHeight));
+        OnPropertyChanged(nameof(ExplorerRailWidth));
+        OnPropertyChanged(nameof(ExplorerDetailWidth));
 
         // Pins and exclusions change what is SHOWN, not what is installed, so the last scan is still
         // valid: re-derive from it instead of spending 7-11s asking every package manager again. Only

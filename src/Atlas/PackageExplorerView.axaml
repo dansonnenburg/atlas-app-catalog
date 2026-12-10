@@ -83,7 +83,29 @@
     <Style Selector="Border.statusblock.held TextBlock"><Setter Property="Foreground" Value="#AEB8C7"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
   </UserControl.Styles>
 
-  <Grid ColumnDefinitions="210,*,320">
+  <!-- Five columns, not three: the rail and the detail pane each gained a 6px drag handle beside
+       them. The middle list keeps "*" so it absorbs every resize - dragging either edge trades width
+       with the list, never with the pane on the far side. TwoWay is what carries the dragged size
+       back to the view model, since GridSplitter writes straight onto the definition. -->
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="{Binding ExplorerRailWidth, Mode=TwoWay}" MinWidth="120"/>
+      <ColumnDefinition Width="Auto"/>
+      <ColumnDefinition Width="*" MinWidth="200"/>
+      <ColumnDefinition Width="Auto"/>
+      <ColumnDefinition Width="{Binding ExplorerDetailWidth, Mode=TwoWay}" MinWidth="200"/>
+    </Grid.ColumnDefinitions>
+
+    <GridSplitter Grid.Column="1" x:Name="RailSplitter"
+                  ResizeDirection="Columns" Width="6" VerticalAlignment="Stretch"
+                  DoubleTapped="OnSplitterDoubleTapped"
+                  ToolTip.Tip="Drag to resize the category rail. Double-click to reset every pane."/>
+
+    <GridSplitter Grid.Column="3" x:Name="DetailSplitter"
+                  ResizeDirection="Columns" Width="6" VerticalAlignment="Stretch"
+                  DoubleTapped="OnSplitterDoubleTapped"
+                  ToolTip.Tip="Drag to resize the detail pane. Double-click to reset every pane."/>
+
 
     <!-- LEFT: category rail -->
     <Border Grid.Column="0" Background="#0E1016" BorderBrush="#2E333F" BorderThickness="0,0,1,0">
@@ -110,7 +132,7 @@
     </Border>
 
     <!-- MIDDLE: app list for the selected category -->
-    <Border Grid.Column="1" Background="#0C0E13">
+    <Border Grid.Column="2" Background="#0C0E13">
       <DockPanel>
         <TextBlock DockPanel.Dock="Top" Classes="dim" Margin="16,14,0,6"
                    Text="{Binding SelectedCategory.Name, FallbackValue='Select a category'}"/>
@@ -146,7 +168,7 @@
     </Border>
 
     <!-- RIGHT: detail pane for the selected app -->
-    <Border Grid.Column="2" Background="#0E1016" BorderBrush="#2E333F" BorderThickness="1,0,0,0">
+    <Border Grid.Column="4" Background="#0E1016" BorderBrush="#2E333F" BorderThickness="1,0,0,0">
       <Panel>
         <TextBlock Text="Select an app to see details." Classes="dim" Margin="20"
                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
