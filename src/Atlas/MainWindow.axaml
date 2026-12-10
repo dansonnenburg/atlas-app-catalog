@@ -12,6 +12,13 @@
         FontFamily="Inter, Segoe UI, Arial, sans-serif"
         Background="#0C0E13">
 
+  <!-- Escape leaves the settings surface. The command's CanExecute is SettingsMode, so this does
+       nothing on the browse surfaces rather than firing blind. Note a window-level binding reaches
+       settings text fields too, so Escape mid-edit also leaves - conventional, and deliberate. -->
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Escape" Command="{Binding CloseSettingsCommand}"/>
+  </Window.KeyBindings>
+
   <Window.Styles>
     <Style Selector="TextBlock.h1"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Foreground" Value="#F3F4F7"/></Style>
     <Style Selector="TextBlock.caption"><Setter Property="Foreground" Value="#99A1AD"/><Setter Property="FontSize" Value="12"/></Style>
@@ -161,6 +168,16 @@
           <TextBox.KeyBindings>
             <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}"/>
           </TextBox.KeyBindings>
+          <!-- Fluent's TextBox has no clear button of its own. ShowCurated already empties the query
+               and rebuilds the full catalog, which is exactly what clearing should do - an empty box
+               still listing your last search results is the confusing state to avoid. InnerRightContent
+               keeps it inside the box's bounds, so the header actions do not grow. -->
+          <TextBox.InnerRightContent>
+            <Button Classes="chip" Content="✕" Margin="0,0,6,0"
+                    Command="{Binding ShowCuratedCommand}"
+                    IsVisible="{Binding Query, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    ToolTip.Tip="Clear the search and show the whole catalog."/>
+          </TextBox.InnerRightContent>
         </TextBox>
       </DockPanel>
     </Border>
@@ -172,8 +189,11 @@
         <StackPanel x:Name="ToolbarActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
           <Button Content="Check now" Command="{Binding CheckNowCommand}"
                   ToolTip.Tip="Re-scan installed apps for available updates."/>
-          <Button Content="⚙ Settings" Command="{Binding ShowSettingsPageCommand}"
-                  ToolTip.Tip="Set up automatic background update checks."/>
+          <!-- A toggle, and lit while you are in it, so the gear reads like the view-switch buttons
+               do: it shows where you are and clicking it again gets you back out. -->
+          <Button Content="⚙ Settings" Command="{Binding ToggleSettingsPageCommand}"
+                  Classes.accent="{Binding SettingsMode}"
+                  ToolTip.Tip="Set up automatic background update checks. Click again to go back."/>
           <Button Content="↻ Catalog" Command="{Binding ReloadCatalogCommand}"
                   ToolTip.Tip="Re-read catalog.json after editing it."/>
           <Button Content="📂" Command="{Binding OpenCatalogFolderCommand}"

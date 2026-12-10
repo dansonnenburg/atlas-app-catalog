@@ -94,6 +94,33 @@ public class HeaderLayoutTests
         window.Close();
     }
 
+    /// <summary>The clear button only exists once there is something to clear, so the crowded case is
+    /// the one with text in the box - and it is the state nobody looks at when checking the layout.
+    /// It lives in the TextBox's InnerRightContent precisely so it eats no header width, but that is
+    /// an assumption about Avalonia's template, not a guarantee: assert it.</summary>
+    [AvaloniaTheory]
+    [InlineData(MinWindowWidth)]
+    [InlineData(1120)]
+    public void The_search_box_stays_usable_with_text_and_a_clear_button(double width)
+    {
+        var vm = WithThreeSources();
+        vm.Query = "lightburn";
+
+        var window = new MainWindow { DataContext = vm };
+        window.Show();
+        var root = LayOut(window, width);
+
+        var search = window.FindControl<TextBox>("SearchBox")!;
+        var actions = window.FindControl<StackPanel>("HeaderActions")!;
+
+        Assert.False(In(search, root).Intersects(In(actions, root)),
+            $"At {width}px, with the clear button showing, the search box overlaps the header actions.");
+        Assert.True(search.Bounds.Width >= 120,
+            $"With the clear button showing the search box is only {search.Bounds.Width}px at {width}px.");
+
+        window.Close();
+    }
+
     /// <summary>The toolbar row has the same shape of hazard as the header, and it bites in a state
     /// you only reach by clicking: tick an app and "Install selected (1)" + "Clear" appear, growing
     /// the left group across the buttons on the right. Reported from a screenshot showing "Update

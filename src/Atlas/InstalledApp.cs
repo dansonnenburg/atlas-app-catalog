@@ -116,9 +116,47 @@ public static class UninstallStringParser
     public static UninstallCommand? For(InstalledApp app, bool quiet = false)
     {
         if (quiet && !string.IsNullOrWhiteSpace(app.QuietUninstallString))
-            return Parse(app.QuietUninstallString, quiet: false); // already silent; don't add switches
+            return HardenInno(Parse(app.QuietUninstallString, quiet: false));
 
         return Parse(app.UninstallString, quiet);
+    }
+
+    /// <summary>An Inno Setup uninstaller, which registers itself as unins000.exe beside the app.</summary>
+    private static bool IsInnoUninstaller(string fileName)
+    {
+        var name = System.IO.Path.GetFileNameWithoutExtension(fileName);
+        return name.StartsWith("unins", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Top up an Inno uninstaller's switches so an unattended run really is unattended.
+    ///
+    /// Inno writes its own QuietUninstallString as <c>/SILENT</c>, which per the documentation skips
+    /// the "are you sure" and "finished" boxes but still shows a progress window, and leaves any other
+    /// message box in place. <c>/VERYSILENT</c> drops the window and <c>/SUPPRESSMSGBOXES</c> answers
+    /// the rest; <c>/NORESTART</c> stops an uninstaller deciding to reboot the machine on its own.
+    /// Neither switch can suppress a box raised by the installer's own [Code] MsgBox, and nothing
+    /// bypasses UAC - an uninstaller needing elevation will still prompt.
+    /// See https://jrsoftware.org/ishelp/topic_uninstcmdline.htm.
+    ///
+    /// Only ever adds switches, and only to an uninstaller recognisably Inno's, so a vendor string
+    /// that already says what it wants is left alone.</summary>
+    private static UninstallCommand? HardenInno(UninstallCommand? command)
+    {
+        if (command is null || command.IsMsi || !IsInnoUninstaller(command.FileName)) return command;
+
+        var args = command.Arguments.ToList();
+        bool Has(string flag) => args.Any(a => a.Equals(flag, StringComparison.OrdinalIgnoreCase));
+
+        // /VERYSILENT supersedes /SILENT, so replace rather than stack them.
+        if (!Has("/VERYSILENT"))
+        {
+            args.RemoveAll(a => a.Equals("/SILENT", StringComparison.OrdinalIgnoreCase));
+            args.Add("/VERYSILENT");
+        }
+        if (!Has("/SUPPRESSMSGBOXES")) args.Add("/SUPPRESSMSGBOXES");
+        if (!Has("/NORESTART")) args.Add("/NORESTART");
+
+        return command with { Arguments = args };
     }
 
     /// <summary>Parse the MSI <c>InstallDate</c> value (<c>yyyyMMdd</c>). Rejects a date in the

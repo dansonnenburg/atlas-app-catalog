@@ -39,6 +39,11 @@ public partial class SettingsViewModel : ObservableObject
     /// <summary>The scheduling panel, unchanged - it owns the scheduled-task plumbing.</summary>
     public ScheduleSettingsViewModel Schedule => _catalog.Schedule;
 
+    /// <summary>The owning catalog, exposed so the view can bind navigation commands (the back button)
+    /// without reaching up the visual tree for the window's DataContext - which this UserControl does
+    /// not have when it is hosted on its own in a test.</summary>
+    public AppCatalogViewModel Catalog => _catalog;
+
     // --- notifications ---------------------------------------------------------------------------
 
     /// <summary>Hours between "updates available" toasts. 0 means never throttle.</summary>

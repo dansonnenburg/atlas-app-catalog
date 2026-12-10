@@ -22,6 +22,16 @@
     <StackPanel Spacing="14" MaxWidth="760" HorizontalAlignment="Left"
                 DataContext="{Binding SettingsPage}" x:DataType="vm:SettingsViewModel">
 
+      <!-- Settings is a surface, not a dialog, so it needs its own way out: without this the only
+           exit is the header's view switch, which means remembering which view you came from. Binds
+           through Catalog rather than the window's DataContext so this control still works when a
+           test hosts it on its own. Escape does the same thing. -->
+      <StackPanel Orientation="Horizontal" Spacing="12">
+        <Button Content="← Back to apps" Command="{Binding Catalog.CloseSettingsCommand}"
+                ToolTip.Tip="Return to the view you came from (Escape does the same)."/>
+        <TextBlock Text="Settings" Classes="h" VerticalAlignment="Center"/>
+      </StackPanel>
+
       <!-- Scheduling -->
       <Border Classes="card">
         <StackPanel Spacing="10" DataContext="{Binding Schedule}" x:DataType="vm:ScheduleSettingsViewModel">

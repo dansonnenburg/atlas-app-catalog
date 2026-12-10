@@ -59,20 +59,55 @@ public class UninstallStringParserTests
         Assert.Equal(new[] { "/SILENT", "/NORESTART" }, command.Arguments);
     }
 
+    /// <summary>This used to assert the registered quiet string was used verbatim, on the reasoning
+    /// that the vendor had already said how to be silent. darktable disproved it: Inno registers
+    /// <c>/SILENT</c>, which leaves a progress window and any further message box in place, and an
+    /// unattended uninstall stopped on "are you sure you want to completely remove". So a recognisably
+    /// Inno uninstaller gets its switches topped up. Still additive - nothing is ever removed except
+    /// /SILENT, and only because /VERYSILENT supersedes it.</summary>
     [Fact]
-    public void Prefers_the_registered_quiet_command_verbatim()
+    public void Tops_up_an_inno_quiet_command_so_it_cannot_stop_on_a_prompt()
     {
         var app = new InstalledApp(
             "Thing", "1.0", "Vendor",
-            UninstallString: @"C:\Thing\unins.exe",
-            QuietUninstallString: @"C:\Thing\unins.exe /VERYSILENT");
+            UninstallString: @"C:\Thing\unins000.exe",
+            QuietUninstallString: @"C:\Thing\unins000.exe /SILENT");
 
         var command = UninstallStringParser.For(app, quiet: true);
 
         Assert.NotNull(command);
-        Assert.Equal(@"C:\Thing\unins.exe", command!.FileName);
-        // The vendor already said how to be silent; we must not bolt extra switches on.
-        Assert.Equal(new[] { "/VERYSILENT" }, command.Arguments);
+        Assert.Equal(@"C:\Thing\unins000.exe", command!.FileName);
+        Assert.Equal(new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" }, command.Arguments);
+    }
+
+    /// <summary>Topping up must be idempotent: a vendor who already asked for everything gets their
+    /// string back unchanged, with no duplicated switches.</summary>
+    [Fact]
+    public void Leaves_an_already_complete_inno_command_alone()
+    {
+        var app = new InstalledApp(
+            "Thing", "1.0", "Vendor",
+            UninstallString: @"C:\Thing\unins000.exe",
+            QuietUninstallString: @"C:\Thing\unins000.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART");
+
+        var command = UninstallStringParser.For(app, quiet: true);
+
+        Assert.Equal(new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" }, command!.Arguments);
+    }
+
+    /// <summary>The top-up is Inno-specific. Another vendor's uninstaller gets its own string
+    /// untouched, because Inno's switches mean nothing to it and could be parsed as anything.</summary>
+    [Fact]
+    public void Does_not_touch_a_non_inno_quiet_command()
+    {
+        var app = new InstalledApp(
+            "Thing", "1.0", "Vendor",
+            UninstallString: @"C:\Thing\setup.exe",
+            QuietUninstallString: @"C:\Thing\setup.exe --uninstall --quiet");
+
+        var command = UninstallStringParser.For(app, quiet: true);
+
+        Assert.Equal(new[] { "--uninstall", "--quiet" }, command!.Arguments);
     }
 
     [Fact]

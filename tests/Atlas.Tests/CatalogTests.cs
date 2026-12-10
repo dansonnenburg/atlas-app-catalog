@@ -267,6 +267,37 @@ public sealed class CatalogStoreTests : IDisposable
         Assert.Equal(1, result.Overlay!.Overridden);
     }
 
+    /// <summary>A hold on an app the overlay ADDS has to survive into the loaded catalog, and from
+    /// there into the default-pin list. This is how a personal hold travels to another machine: the
+    /// starter set has never heard of the app, so if the flag were only honoured on an override the
+    /// hold would silently not apply - and a held app quietly updating itself is the failure that
+    /// matters, since you find out after the version has already moved.</summary>
+    [Fact]
+    public void A_customization_file_can_add_an_app_already_held()
+    {
+        WriteCustom("""
+            { "version": 1, "apps": [
+              { "wingetId": "Mine.Held", "displayName": "Held", "category": "Utilities", "pinned": true }
+            ] }
+            """);
+
+        var result = Store().Load();
+
+        var app = Assert.Single(result.Apps, a => a.WingetId == "Mine.Held");
+        Assert.True(app.Pinned);
+        Assert.Equal(1, result.Overlay!.Added);
+
+        CuratedAppCatalog.Apply(result.Apps);
+        try
+        {
+            Assert.Contains("Mine.Held", PinMigration.DefaultPinnedIds());
+        }
+        finally
+        {
+            CuratedAppCatalog.Apply(CuratedAppCatalog.Builtin);
+        }
+    }
+
     [Fact]
     public void A_customization_file_removes_a_builtin_app()
     {

@@ -91,4 +91,61 @@ public class ViewSmokeTests
         Assert.True(catalog.ExplorerMode);
         Assert.False(catalog.GridMode || catalog.InstalledMode || catalog.SettingsMode);
     }
+
+    /// <summary>Leaving settings has to put you back where you were, not on a fixed default. Settings
+    /// is a surface rather than a dialog, so "back" is the whole affordance - landing somewhere else
+    /// is the bug this guards.</summary>
+    [AvaloniaTheory]
+    [InlineData(CatalogSurface.Explorer)]
+    [InlineData(CatalogSurface.Grid)]
+    public void Leaving_settings_returns_to_the_surface_it_was_opened_from(CatalogSurface from)
+    {
+        var catalog = new AppCatalogViewModel { Surface = from };
+
+        catalog.ShowSettingsPageCommand.Execute(null);
+        Assert.True(catalog.SettingsMode);
+
+        catalog.CloseSettingsCommand.Execute(null);
+        Assert.Equal(from, catalog.Surface);
+    }
+
+    /// <summary>Clicking the gear twice must not make settings its own way back. Without the re-entry
+    /// guard the second click records Settings as the origin and the back button strands you there.</summary>
+    [AvaloniaFact]
+    public void Opening_settings_twice_still_returns_to_the_original_surface()
+    {
+        var catalog = new AppCatalogViewModel { Surface = CatalogSurface.Grid };
+
+        catalog.ShowSettingsPageCommand.Execute(null);
+        catalog.ShowSettingsPageCommand.Execute(null);
+        catalog.CloseSettingsCommand.Execute(null);
+
+        Assert.Equal(CatalogSurface.Grid, catalog.Surface);
+    }
+
+    /// <summary>The gear is a toggle: in from a browse surface, back out from settings.</summary>
+    [AvaloniaFact]
+    public void The_settings_button_toggles_in_and_out()
+    {
+        var catalog = new AppCatalogViewModel { Surface = CatalogSurface.Installed };
+
+        catalog.ToggleSettingsPageCommand.Execute(null);
+        Assert.True(catalog.SettingsMode);
+
+        catalog.ToggleSettingsPageCommand.Execute(null);
+        Assert.Equal(CatalogSurface.Installed, catalog.Surface);
+    }
+
+    /// <summary>Escape is bound at the window, so it fires on every surface. CanExecute is what stops
+    /// it doing anything outside settings - if that regressed, Escape would yank the user out of the
+    /// view they are browsing.</summary>
+    [AvaloniaFact]
+    public void Closing_settings_is_not_executable_outside_settings()
+    {
+        var catalog = new AppCatalogViewModel { Surface = CatalogSurface.Explorer };
+        Assert.False(catalog.CloseSettingsCommand.CanExecute(null));
+
+        catalog.ShowSettingsPageCommand.Execute(null);
+        Assert.True(catalog.CloseSettingsCommand.CanExecute(null));
+    }
 }

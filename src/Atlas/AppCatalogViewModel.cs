@@ -156,12 +156,14 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
 
     /// <summary>Which surface the window shows. Explorer is the default - it's the headline browse
     /// experience; the grid is the classic tile view; installed is everything on the machine,
-    /// catalog or not. The three bool projections exist so the XAML can bind IsVisible directly.</summary>
+    /// catalog or not; settings is the gear panel. The four bool projections exist so the XAML can
+    /// bind IsVisible directly.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SettingsMode))]
     [NotifyPropertyChangedFor(nameof(ExplorerMode))]
     [NotifyPropertyChangedFor(nameof(GridMode))]
     [NotifyPropertyChangedFor(nameof(InstalledMode))]
+    [NotifyCanExecuteChangedFor(nameof(CloseSettingsCommand))]
     private CatalogSurface surface = CatalogSurface.Explorer;
 
     public bool ExplorerMode => Surface == CatalogSurface.Explorer;
@@ -190,12 +192,35 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     [RelayCommand]
     private void ShowGrid() => Surface = CatalogSurface.Grid;
 
+    /// <summary>Where leaving settings puts you back. Settings is a surface rather than a dialog, so
+    /// without this the only way out is the view switch - which means remembering which view you were
+    /// in. Explorer is the seed value for the case where settings is somehow the first surface shown.</summary>
+    private CatalogSurface _returnTo = CatalogSurface.Explorer;
+
     [RelayCommand]
     private void ShowSettingsPage()
     {
+        // Record the origin BEFORE switching, and only from a non-settings surface: clicking the gear
+        // twice must not make settings its own way back, which would strand you there.
+        if (Surface != CatalogSurface.Settings) _returnTo = Surface;
+
         // Touch the property so the page exists before the view binds to it.
         _ = SettingsPage;
         Surface = CatalogSurface.Settings;
+    }
+
+    /// <summary>Leave settings for whichever surface you opened it from. Bound to the back button in
+    /// the settings pane and to Escape.</summary>
+    [RelayCommand(CanExecute = nameof(SettingsMode))]
+    private void CloseSettings() => Surface = _returnTo;
+
+    /// <summary>The gear button: into settings, or back out if you are already there. One command so
+    /// the button is a true toggle and the XAML stays a single binding.</summary>
+    [RelayCommand]
+    private void ToggleSettingsPage()
+    {
+        if (SettingsMode) CloseSettings();
+        else ShowSettingsPage();
     }
 
     [RelayCommand]
@@ -621,8 +646,54 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     {
         try
         {
-            var installed = await _registry.GetInstalledAsync();
-            var upgrades = await _registry.GetUpgradesAsync();
+            _lastInstalled = await _registry.GetInstalledAsync();
+            _lastUpgrades = await _registry.GetUpgradesAsync();
+            RecomputeFromCached();
+        }
+        catch (Exception ex)
+        {
+            // Detection is best-effort; tiles just stay "Available". Still worth a log line, since a
+            // badge count that is silently always zero is otherwise indistinguishable from "nothing
+            // to do".
+            AtlasLog.Warn($"Detection failed: {ex.Message}");
+        }
+    }
+
+    /// <summary>The results of the last scan. Kept so that a change which only alters how results are
+    /// FILTERED - a pin, an exclusion - can be applied without asking every package manager again.
+    /// Null until the first scan completes.</summary>
+    private IReadOnlyDictionary<string, string>? _lastInstalled;
+    private IReadOnlyDictionary<string, PackageUpgrade>? _lastUpgrades;
+
+    /// <summary>Fill the detection cache without running a scan, then derive from it.
+    ///
+    /// Test seam. The real cache is filled by <see cref="RefreshInstalledAsync"/>, which shells out to
+    /// every package manager on the box - not something a unit test can do, and the whole point of the
+    /// cache is that most things no longer need to.</summary>
+    internal void SeedDetection(
+        IReadOnlyDictionary<string, string> installed,
+        IReadOnlyDictionary<string, PackageUpgrade> upgrades)
+    {
+        _lastInstalled = installed;
+        _lastUpgrades = upgrades;
+        RecomputeFromCached();
+    }
+
+    /// <summary>Re-derive every tile's installed/update state, the badge counts and the filter from the
+    /// last scan, without re-running one.
+    ///
+    /// Split out of <see cref="RefreshInstalledAsync"/> because saving settings used to trigger a full
+    /// rescan: 7-11s of shelling out to winget and Chocolatey to answer a question the settings cannot
+    /// change. Nothing in the settings panel alters what is installed - pins and exclusions only change
+    /// what is shown - so the cached lists are still correct and only the derivation needs redoing.</summary>
+    private void RecomputeFromCached()
+    {
+        var installed = _lastInstalled;
+        var upgrades = _lastUpgrades;
+        if (installed is null || upgrades is null) return;
+
+        try
+        {
             var sameVersion = 0;
             foreach (var t in _tiles)
             {
@@ -661,10 +732,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         }
         catch (Exception ex)
         {
-            // Detection is best-effort; tiles just stay "Available". Still worth a log line, since a
-            // badge count that is silently always zero is otherwise indistinguishable from "nothing
-            // to do".
-            AtlasLog.Warn($"Detection failed: {ex.Message}");
+            AtlasLog.Warn($"Recomputing detection failed: {ex.Message}");
         }
     }
 
@@ -897,7 +965,13 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     public void ApplySettings(AppCatalogSettings settings)
     {
         _settings = settings;
-        _ = RefreshInstalledAsync();
+
+        // Pins and exclusions change what is SHOWN, not what is installed, so the last scan is still
+        // valid: re-derive from it instead of spending 7-11s asking every package manager again. Only
+        // fall back to a real scan if none has finished yet, so a save before first detection still
+        // leaves the badges correct.
+        if (_lastInstalled is not null && _lastUpgrades is not null) RecomputeFromCached();
+        else _ = RefreshInstalledAsync();
     }
 
     internal static string SourceLabel(string source) => source switch
@@ -923,6 +997,23 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         if (row.Busy) return;
 
         var curated = row.App.Curated;
+
+        // A winget-sourced app whose own entry registers a quiet uninstall is removed through that
+        // entry rather than through winget. `winget uninstall --silent` does NOT reliably pass the
+        // registered QuietUninstallString on to an ARP-matched package - it ran darktable's plain
+        // UninstallString, so Inno's "are you sure you want to completely remove" box appeared in the
+        // middle of an unattended run. We hold the quiet string already; use it.
+        //
+        // Scoped to winget deliberately. Chocolatey keeps its own package state, so going around it
+        // would leave choco believing the app is still there; msstore apps have no ARP command at all.
+        if (curated is not null
+            && string.Equals(curated.Source, "winget", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(row.App.QuietUninstallString))
+        {
+            await RunRegistryUninstallAsync(row);
+            return;
+        }
+
         if (curated is not null)
         {
             row.Busy = true;
