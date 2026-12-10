@@ -145,7 +145,11 @@ public sealed class InstallQueue : IAsyncDisposable
                 var result = await _executor.ExecuteAsync(op, linked.Token).ConfigureAwait(false);
 
                 Log($"{op.Tile.Name}: {result.Message}");
-                Finish(op, result.Success ? AppOperationStatus.Done : AppOperationStatus.Failed, result.Message);
+                Finish(op,
+                    result.Skipped ? AppOperationStatus.Skipped
+                        : result.Success ? AppOperationStatus.Done
+                        : AppOperationStatus.Failed,
+                    result.Message);
             }
             catch (OperationCanceledException)
             {

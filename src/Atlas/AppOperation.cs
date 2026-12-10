@@ -17,6 +17,11 @@ public enum AppOperationStatus
     Running,
     Done,
     Failed,
+
+    /// <summary>Deliberately not attempted, because it could not have succeeded - see
+    /// <see cref="Winstall.Models.ActionResult.Skip"/>. Distinct from Failed so a batch that hits a
+    /// precondition reports it as something to fix rather than as breakage.</summary>
+    Skipped,
     Cancelled,
 }
 

@@ -247,7 +247,34 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     [NotifyPropertyChangedFor(nameof(ShowElevationNotice))]
     private bool elevationNoticeDismissed;
 
-    public bool ShowElevationNotice => NeedsElevationForChocolatey && !ElevationNoticeDismissed;
+    /// <summary>Whether anything at all on this box is out of Atlas's reach for want of admin rights.
+    /// Independent of the dismissal, so a later batch can still explain itself.</summary>
+    public bool NeedsElevationForAnything => NeedsElevationForChocolatey || NeedsAdminCount > 0;
+
+    public bool ShowElevationNotice =>
+        (NeedsElevationForChocolatey || NeedsAdminCount > 0) && !ElevationNoticeDismissed;
+
+    /// <summary>What the notice says. Two different things need the same single UAC prompt, and which
+    /// of them applies changes what the user should expect afterwards, so the text names the real one
+    /// rather than covering both vaguely.</summary>
+    public string ElevationNoticeText
+    {
+        get
+        {
+            var apps = NeedsAdminCount == 1 ? "1 app is" : $"{NeedsAdminCount} apps are";
+            return (NeedsAdminCount > 0, NeedsElevationForChocolatey) switch
+            {
+                (true, true) =>
+                    $"Atlas is not running as administrator. {apps} installed for all users and cannot be updated, " +
+                    "and Chocolatey installs and updates will fail.",
+                (true, false) =>
+                    $"Atlas is not running as administrator, so {apps} installed for all users and cannot be updated.",
+                _ =>
+                    "Chocolatey is installed, but Atlas is not running as administrator - Chocolatey installs " +
+                    "and updates will fail until it is.",
+            };
+        }
+    }
 
     [RelayCommand]
     private void DismissElevationNotice() => ElevationNoticeDismissed = true;
@@ -303,6 +330,18 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     public bool HasHeld => HeldCount > 0;
 
     public string HeldLabel => HeldCount == 1 ? "1 held" : $"{HeldCount} held";
+
+    /// <summary>Of the badged updates, how many cannot be taken at all because the app is installed
+    /// for all users and Atlas is not elevated. Counted at detection so the notice can state a number
+    /// instead of the user discovering it one failed install at a time.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowElevationNotice))]
+    [NotifyPropertyChangedFor(nameof(ElevationNoticeText))]
+    private int needsAdminCount;
+
+    /// <summary>winget and the Microsoft Store share winget's scope behaviour; the other managers do
+    /// not go through it at all.</summary>
+    internal static bool IsWingetFamilySource(string source) => source is "winget" or "msstore";
 
     /// <summary>View filter, toggled by clicking the updates chip: show only the apps that have an
     /// update available. A view concern only - it never changes what "Update all" takes, which is
@@ -734,6 +773,11 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         try
         {
             var sameVersion = 0;
+            // One registry pass for the whole catalog, and only when it can matter: elevated, nothing
+            // is blocked, so the scan is pure cost.
+            var machineOnly = OperatingSystem.IsWindows() && !Elevation.IsElevated
+                ? MachineScopeDetector.MachineOnlyDisplayNames()
+                : null;
             foreach (var t in _tiles)
             {
                 var isInstalled = installed.TryGetValue(t.Id, out var ver);
@@ -751,11 +795,20 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
                 // ALWAYS call this, including with null: it is the only thing that clears a badge.
                 t.SetUpdate(pending is not null, pending ?? "");
 
+                // winget's own name for an ARP-matched package is the uninstall entry's DisplayName,
+                // which is what the registry is keyed by; the catalog's display name is a label we
+                // chose and need not match. Prefer winget's, fall back to ours.
+                t.NeedsAdminToUpdate = machineOnly is not null
+                                       && t.UpdateAvailable
+                                       && IsWingetFamilySource(t.Source)
+                                       && machineOnly.Contains(up?.Name ?? t.Name);
+
                 if (offered is not null && pending is null && isInstalled
                     && !_settings.IsExcluded(t.Id, offered)) sameVersion++;
             }
             UpdateCount = _tiles.Count(t => t.UpdateAvailable);
             HeldCount = _tiles.Count(t => t.UpdateAvailable && t.IsPinned);
+            NeedsAdminCount = _tiles.Count(t => t.UpdateAvailable && !t.IsPinned && t.NeedsAdminToUpdate);
             // The filter is built on UpdateAvailable, which has just been recomputed, so the view has
             // to be rebuilt too. And if nothing is outdated any more the chip is hidden - leaving the
             // filter on would strand the user in an empty catalog with nothing left to click.
@@ -767,6 +820,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
             AtlasLog.Info($"Detection: {installed.Count} installed, {upgrades.Count} outdated, " +
                           $"{UpdateCount} badged after exclusions" +
                           (HeldCount > 0 ? $", {HeldCount} of them held" : "") +
+                          (NeedsAdminCount > 0 ? $", {NeedsAdminCount} need administrator rights" : "") +
                           (sameVersion > 0 ? $", {sameVersion} ignored as not actually newer." : "."));
         }
         catch (Exception ex)
@@ -818,6 +872,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
             return only.Status switch
             {
                 AppOperationStatus.Done => $"{only.Tile.Name}: {only.Message}",
+                AppOperationStatus.Skipped => only.Message,
                 AppOperationStatus.Cancelled => $"{only.Tile.Name}: cancelled.",
                 _ => $"{only.Verb} failed for {only.Tile.Name}: {only.Message}",
             };
@@ -826,10 +881,12 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         var ok = ops.Count(o => o.Status == AppOperationStatus.Done);
         var failed = ops.Count(o => o.Status == AppOperationStatus.Failed);
         var cancelled = ops.Count(o => o.Status == AppOperationStatus.Cancelled);
+        var skipped = ops.Count(o => o.Status == AppOperationStatus.Skipped);
         var parts = new List<string> { $"{ok} succeeded" };
         if (failed > 0) parts.Add($"{failed} failed");
+        if (skipped > 0) parts.Add($"{skipped} skipped");
         if (cancelled > 0) parts.Add($"{cancelled} cancelled");
-        return string.Join(", ", parts) + (failed > 0 ? " (see the log)." : ".");
+        return string.Join(", ", parts) + (failed > 0 || skipped > 0 ? " (see the log)." : ".");
     }
 
     public Task InstallAsync(AppTileViewModel tile) =>
@@ -908,18 +965,23 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         // purpose, so selecting on the badge (which is all this used to do) would sweep every held
         // app straight back into the batch the pin exists to keep it out of.
         var held = _tiles.Count(t => t.UpdateAvailable && t.IsPinned);
-        var ops = _tiles.Where(t => IsAutoUpdateTarget(t.UpdateAvailable, t.IsPinned, t.Busy))
+        var needsAdmin = NeedsAdminCount;
+        var ops = _tiles.Where(t => IsAutoUpdateTarget(t.UpdateAvailable, t.IsPinned, t.Busy, t.NeedsAdminToUpdate))
                         .Select(t => new AppOperation(t, DeployOperation.Upgrade) { Quiet = true })
                         .ToArray();
         if (ops.Length == 0)
         {
-            StatusMessage = held > 0
-                ? $"Nothing to update - {held} app(s) are held. Update a held app from its own tile."
+            StatusMessage =
+                needsAdmin > 0 ? $"Nothing can be updated here - {needsAdmin} app(s) need administrator rights. Restart Atlas as administrator."
+                : held > 0 ? $"Nothing to update - {held} app(s) are held. Update a held app from its own tile."
                 : "Nothing to update.";
             return Task.CompletedTask;
         }
-        if (held > 0)
-            StatusMessage = $"Updating {ops.Length} app(s); {held} held and left alone.";
+        var aside = new List<string>();
+        if (held > 0) aside.Add($"{held} held");
+        if (needsAdmin > 0) aside.Add($"{needsAdmin} need administrator rights");
+        if (aside.Count > 0)
+            StatusMessage = $"Updating {ops.Length} app(s); {string.Join(" and ", aside)}, left alone.";
         return QueueAsync(ops);
     }
 
@@ -947,8 +1009,9 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     /// whether a hold actually holds: selecting on <paramref name="updateAvailable"/> alone - which
     /// is all this used to do - sweeps every held app back into the batch, since a held app badges
     /// on purpose. The pin check has to be here and not in the badge.</summary>
-    internal static bool IsAutoUpdateTarget(bool updateAvailable, bool isPinned, bool busy) =>
-        updateAvailable && !isPinned && !busy;
+    internal static bool IsAutoUpdateTarget(
+        bool updateAvailable, bool isPinned, bool busy, bool needsAdminToUpdate = false) =>
+        updateAvailable && !isPinned && !busy && !needsAdminToUpdate;
 
     /// <summary>Which selected tiles a bulk uninstall should actually act on: installed ones that
     /// aren't already mid-operation. Pure so the rule is testable without winget on the box.</summary>

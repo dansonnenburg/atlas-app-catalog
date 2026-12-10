@@ -119,13 +119,22 @@ public partial class AppTileViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsHeldUpdate))]
     private bool isPinned;
 
+    /// <summary>This app is installed for all users, so updating it needs administrator rights that
+    /// Atlas does not have. Set during detection, not guessed at click time, so the row can say so
+    /// before you try - an attempt would download the installer, run it, and come back with an opaque
+    /// winget code that never mentions elevation.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    [NotifyPropertyChangedFor(nameof(NeedsUpdate))]
+    private bool needsAdminToUpdate;
+
     /// <summary>Menu/button text for the pin toggle.</summary>
     public string PinLabel => IsPinned ? "Unhold (allow auto-update)" : "Hold at this version";
 
     /// <summary>An update is waiting AND automation will take it: the "act on this" state, drawn
     /// amber. Split from <see cref="IsHeldUpdate"/> so a version-locked app never wears the colour
     /// that means "you still have work to do here".</summary>
-    public bool NeedsUpdate => UpdateAvailable && !IsPinned;
+    public bool NeedsUpdate => UpdateAvailable && !IsPinned && !NeedsAdminToUpdate;
 
     /// <summary>An update is waiting but the app is held at its version: drawn in muted slate, so it
     /// reads as a deliberate choice rather than an outstanding task.</summary>
@@ -205,6 +214,8 @@ public partial class AppTileViewModel : ObservableObject
         // Held reads differently from Update on purpose: the update is real and visible, but
         // nothing automatic will take it, and the tile should say which of those two it is.
         : UpdateAvailable && IsPinned ? $"Held · {VersionArrow}"
+        // Says what is in the way instead of offering an update that cannot land.
+        : UpdateAvailable && NeedsAdminToUpdate ? $"Needs admin · {VersionArrow}"
         : UpdateAvailable ? $"Update · {VersionArrow}"
         : IsPinned && IsInstalled ? $"Held · {InstalledVersion}"
         : IsInstalled ? (string.IsNullOrWhiteSpace(InstalledVersion) ? "Installed" : $"Installed · {InstalledVersion}")

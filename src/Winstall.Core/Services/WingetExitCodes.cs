@@ -23,6 +23,18 @@ public static class WingetExitCodes
     /// (close the app and retry) or it needs elevation.</summary>
     public const int ShellExecInstallFailed = unchecked((int)0x8A150006);
 
+    /// <summary>MSI_INSTALL_FAILED: msiexec ran and returned a failure. Verified 2026-12-09 on five
+    /// machine-scope MSI apps, where the cause was always the same: unelevated winget can only install
+    /// per-user, so it passes <c>MSIINSTALLPERUSER=1</c>, and an MSI whose app is already installed for
+    /// all users refuses in its launch conditions with 1603. Nothing in winget's own output says
+    /// "elevation", which is why this code needs spelling out.</summary>
+    public const int MsiInstallFailed = unchecked((int)0x8A150049);
+
+    /// <summary>EXEC_UNINSTALL_COMMAND_FAILED: the package's uninstall command failed. Seen during an
+    /// upgrade that has to remove the old version first, and for a machine-scope install that removal
+    /// needs administrator rights.</summary>
+    public const int UninstallCommandFailed = unchecked((int)0x8A150030);
+
     /// <summary>Whether a code is in winget's own result range (so we can give it a winget-flavoured
     /// message rather than treating it like a raw installer code).</summary>
     public static bool IsWingetCode(int code) => (code & unchecked((int)0xFFFF0000)) == Base;
@@ -43,6 +55,10 @@ public static class WingetExitCodes
             "The installer type changed, so winget can't upgrade it in place - it will be uninstalled and the new version installed.",
         ShellExecInstallFailed =>
             "The installer failed to run (often because the app's files are still in use, or it needs elevation).",
+        MsiInstallFailed =>
+            "The installer refused to run. If the app is installed for all users, Atlas needs administrator rights to update it.",
+        UninstallCommandFailed =>
+            "Removing the old version failed. If the app is installed for all users, Atlas needs administrator rights to update it.",
         _ when IsWingetCode(code) => $"winget reported error 0x{(uint)code:X8}.",
         _ => $"exit code {code}.",
     };

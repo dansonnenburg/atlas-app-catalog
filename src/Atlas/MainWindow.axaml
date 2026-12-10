@@ -289,7 +289,7 @@
         </StackPanel>
         <TextBlock Foreground="#F5B33C" FontSize="12" VerticalAlignment="Center"
                    TextWrapping="Wrap"
-                   Text="Chocolatey is installed, but Atlas is not running as administrator - Chocolatey installs and updates will fail until it is."/>
+                   Text="{Binding ElevationNoticeText}"/>
       </DockPanel>
     </Border>
 

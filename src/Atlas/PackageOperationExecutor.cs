@@ -25,7 +25,7 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
         _log = log;
     }
 
-    private static bool IsWingetFamily(string source) => source is "winget" or "msstore";
+    private static bool IsWingetFamily(string source) => AppCatalogViewModel.IsWingetFamilySource(source);
 
     /// <summary>Stage 1: fail fast if the manager that produced this app isn't on the box, and warn
     /// about anything currently holding the app's files open. Runs in parallel with other ops, so it
@@ -72,9 +72,30 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
         }
     }
 
+    /// <summary>An update that cannot succeed as this process stands, with the reason - or null when
+    /// there is nothing in the way.
+    ///
+    /// Only machine-scope winget upgrades are caught here. Attempting one unelevated wastes a download
+    /// and an install attempt per app and then reports an opaque <c>0x8A150049</c>; the whole batch
+    /// would read as failures when the real state is "needs one UAC prompt". Chocolatey has its own
+    /// blanket notice, since it refuses every operation unelevated rather than just some.</summary>
+    internal static string? WhyUpdateCannotRun(AppOperation op)
+    {
+        if (!OperatingSystem.IsWindows()
+            || op.Operation != DeployOperation.Upgrade
+            || !IsWingetFamily(op.Tile.Source)
+            || !MachineScopeDetector.NeedsElevationToUpdate(op.Tile.Name, Elevation.IsElevated))
+            return null;
+
+        return $"Skipped: {op.Tile.Name} is installed for all users, so updating it needs " +
+               "administrator rights. Restart Atlas as administrator to update it.";
+    }
+
     /// <summary>Stage 2: the actual install / update / uninstall. Serialized by the queue.</summary>
     public async Task<ActionResult> ExecuteAsync(AppOperation op, CancellationToken ct)
     {
+        if (WhyUpdateCannotRun(op) is { } blocked) return ActionResult.Skip(blocked);
+
         var tile = op.Tile;
         var src = _registry.ById(tile.Source)
             ?? throw new InvalidOperationException(
