@@ -19,8 +19,9 @@ namespace Atlas;
 public sealed class TrayManager : IDisposable
 {
     private readonly Window _window;
-    private readonly AppCatalogSettings _settings;
+    private AppCatalogSettings _settings;
     private readonly Func<Task>? _checkNow;
+    private bool _attached;
     private TrayIcon? _icon;
     private bool _exiting;
 
@@ -31,33 +32,83 @@ public sealed class TrayManager : IDisposable
         _checkNow = checkNow;
     }
 
-    /// <summary>True when either tray behaviour is switched on; nothing is created otherwise, so a
-    /// user who wants no tray icon gets no tray icon.</summary>
-    public bool Enabled => _settings.MinimizeToTray || _settings.CloseToTray || _settings.StartMinimized;
+    /// <summary>True when there should be a tray icon.
+    ///
+    /// <see cref="AppCatalogSettings.ShowTrayIcon"/> is the user's switch and is on by default, but
+    /// the three hide-to-tray behaviours each force an icon regardless: with close-to-tray on and
+    /// no icon, closing the window would hide an app with nothing left to click - a lost app, and
+    /// no way to quit it but Task Manager.</summary>
+    public bool Enabled => _settings.ShowTrayIcon
+                           || _settings.MinimizeToTray
+                           || _settings.CloseToTray
+                           || _settings.StartMinimized;
 
     public void Attach()
     {
-        if (!Enabled) return;
-
-        _icon = new TrayIcon
-        {
-            Icon = LoadIcon(),
-            ToolTipText = "Atlas App Catalog",
-            IsVisible = true,
-            Menu = BuildMenu(),
-        };
-        _icon.Clicked += (_, _) => Show();
-
-        if (_settings.CloseToTray && Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-        {
-            // Otherwise hiding the only window would end the process, tray icon and all.
-            desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        }
-
+        // The window hooks go on whether or not there is an icon right now, because Update can turn
+        // one on later and the handlers read the settings live.
         _window.Closing += OnClosing;
         _window.PropertyChanged += OnWindowPropertyChanged;
+        _attached = true;
+
+        SyncIcon();
+        SyncShutdownMode();
 
         if (_settings.StartMinimized) Hide();
+    }
+
+    /// <summary>Take a freshly saved settings object, so a tray change applies on Save instead of
+    /// at the next start. The manager used to hold the object loaded at startup while
+    /// <c>SettingsViewModel.Save</c> wrote a different one, which is why there was a "restart to
+    /// see this change" notice to delete.</summary>
+    public void Update(AppCatalogSettings settings)
+    {
+        _settings = settings;
+        if (!_attached) return;
+        SyncIcon();
+        SyncShutdownMode();
+    }
+
+    /// <summary>Create or tear down the icon to match <see cref="Enabled"/>. Idempotent, so Update
+    /// can call it on every save.</summary>
+    private void SyncIcon()
+    {
+        if (!Enabled)
+        {
+            DisposeIcon();
+            return;
+        }
+        if (_icon is not null) return;
+
+        try
+        {
+            _icon = new TrayIcon
+            {
+                Icon = LoadIcon(),
+                ToolTipText = "Atlas App Catalog",
+                IsVisible = true,
+                Menu = BuildMenu(),
+            };
+            _icon.Clicked += (_, _) => Show();
+        }
+        catch (Exception ex)
+        {
+            // A desktop with no notification area at all, or a headless test host. Losing the icon
+            // is not worth losing the app, and the window still behaves normally without one.
+            _icon = null;
+            AtlasLog.Warn($"Could not create the tray icon: {ex.Message}");
+        }
+    }
+
+    /// <summary>Close-to-tray needs explicit shutdown, or hiding the only window ends the process,
+    /// tray icon and all. Switched back when the setting goes off, so a close means close again
+    /// without a restart.</summary>
+    private void SyncShutdownMode()
+    {
+        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
+        desktop.ShutdownMode = _settings.CloseToTray
+            ? ShutdownMode.OnExplicitShutdown
+            : ShutdownMode.OnLastWindowClose;
     }
 
     private NativeMenu BuildMenu()
@@ -126,8 +177,17 @@ public sealed class TrayManager : IDisposable
 
     public void Dispose()
     {
-        _window.Closing -= OnClosing;
-        _window.PropertyChanged -= OnWindowPropertyChanged;
+        if (_attached)
+        {
+            _window.Closing -= OnClosing;
+            _window.PropertyChanged -= OnWindowPropertyChanged;
+            _attached = false;
+        }
+        DisposeIcon();
+    }
+
+    private void DisposeIcon()
+    {
         if (_icon is null) return;
         _icon.IsVisible = false;
         _icon.Dispose();

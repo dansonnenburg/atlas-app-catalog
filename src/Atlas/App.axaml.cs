@@ -41,6 +41,10 @@ public partial class App : Application
                                     () => viewModel.CheckNowCommand.ExecuteAsync(null));
             _tray.Attach();
 
+            // So a tray change on Save takes effect now rather than at the next start - the manager
+            // is otherwise left holding the settings object loaded above.
+            viewModel.SettingsApplied += s => _tray?.Update(s);
+
             desktop.Exit += (_, _) =>
             {
                 _tray?.Dispose();

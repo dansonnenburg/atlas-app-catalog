@@ -91,14 +91,22 @@ public static class PinMigration
             .Distinct(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Load, migrate, save if needed - the one call both the GUI and the headless paths
-    /// make, so a machine that only ever runs unattended still gets its default pins.</summary>
+    /// make, so a machine that only ever runs unattended still gets its default pins.
+    ///
+    /// Also the one place settings migrations run, so <see cref="TrayDefaults"/> hangs off it
+    /// rather than growing a second load-and-save path. Each migration decides for itself whether
+    /// it has anything to do; the save happens once, if any of them did.</summary>
     public static AppCatalogSettings LoadMigrated(AppCatalogSettingsStore store)
     {
         var settings = store.Load();
-        if (Apply(settings, DefaultPinnedIds()))
+
+        var changed = Apply(settings, DefaultPinnedIds());
+        changed |= TrayDefaults.Apply(settings);   // |= not ||=: both must run, whatever the first returns
+
+        if (changed)
         {
             try { store.Save(settings); }
-            catch (Exception ex) { AtlasLog.Warn($"Could not save the pin migration: {ex.Message}"); }
+            catch (Exception ex) { AtlasLog.Warn($"Could not save the settings migration: {ex.Message}"); }
         }
         return settings;
     }

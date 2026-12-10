@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.LogicalTree;
 using Xunit;
 
 namespace Atlas.Tests;
@@ -69,6 +70,31 @@ public class ViewSmokeTests
         var window = Host(new SettingsView(), catalog);
 
         Assert.True(catalog.SettingsMode);
+        window.Close();
+    }
+
+    /// <summary>The tray checkboxes bind against SettingsPage, not the catalog, so a new one is
+    /// easy to hang off the wrong DataContext - where it silently shows unchecked and never saves.
+    /// Asserting the box reflects the setting proves it resolved.</summary>
+    [AvaloniaFact]
+    public void The_notification_area_checkbox_is_bound_to_the_setting()
+    {
+        var catalog = new AppCatalogViewModel();
+        catalog.ShowSettingsPageCommand.Execute(null);
+        catalog.SettingsPage.ShowTrayIcon = true;
+
+        var window = Host(new SettingsView(), catalog);
+
+        var box = window.GetLogicalDescendants()
+                        .OfType<CheckBox>()
+                        .FirstOrDefault(c => c.Content as string == "Show the Atlas icon in the notification area");
+
+        Assert.NotNull(box);
+        Assert.True(box!.IsChecked);
+
+        catalog.SettingsPage.ShowTrayIcon = false;
+        Assert.False(box.IsChecked);
+
         window.Close();
     }
 

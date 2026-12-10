@@ -79,8 +79,15 @@ public sealed class AppCatalogSettings
     /// updates at all, which is a silent failure.</summary>
     public bool StartWhenAvailable { get; set; } = true;
 
-    /// <summary>Minimising the window hides it to the tray instead of the taskbar.</summary>
-    public bool MinimizeToTray { get; set; }
+    /// <summary>Show the Atlas icon in the notification area whenever Atlas runs, rather than only
+    /// when one of the hide-to-tray behaviours below needs it. On by default: once minimising takes
+    /// the window out of the taskbar, the tray icon is the only way back to it.</summary>
+    public bool ShowTrayIcon { get; set; } = true;
+
+    /// <summary>Minimising the window hides it to the notification area instead of leaving a
+    /// taskbar button. On by default; <see cref="TrayDefaults"/> is what carries that default to a
+    /// machine whose settings.json predates it.</summary>
+    public bool MinimizeToTray { get; set; } = true;
 
     /// <summary>Closing the window hides it to the tray instead of exiting, so the tray icon stays
     /// available. Off by default - a close that does not close is a surprise.</summary>
@@ -141,6 +148,13 @@ public sealed class AppCatalogSettings
     /// <summary>Schema version of this file, so a one-time migration can run exactly once.
     /// 0 = written before pins existed (or never written at all).</summary>
     public int SettingsVersion { get; set; }
+
+    /// <summary>True once <see cref="TrayDefaults"/> has run on this file.
+    ///
+    /// Deliberately its own stamp rather than a bump of <see cref="PinMigration.CurrentVersion"/>:
+    /// raising that re-runs the pin union and re-pins every built-in default the user deliberately
+    /// unpinned, which is far too much collateral for a tray default.</summary>
+    public bool TrayDefaultsApplied { get; set; }
 
     /// <summary>True when this app is held at its installed version.</summary>
     public bool IsPinned(string? appId)

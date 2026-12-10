@@ -57,13 +57,10 @@ public partial class SettingsViewModel : ObservableObject
 
     // --- tray ------------------------------------------------------------------------------------
 
+    [ObservableProperty] private bool showTrayIcon;
     [ObservableProperty] private bool minimizeToTray;
     [ObservableProperty] private bool closeToTray;
     [ObservableProperty] private bool startMinimized;
-
-    /// <summary>Tray settings are read once when the window is built, so a change needs a restart.
-    /// Saying so beats a setting that silently does nothing until next launch.</summary>
-    [ObservableProperty] private bool trayChangePending;
 
     // --- logging ---------------------------------------------------------------------------------
 
@@ -94,6 +91,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         var s = _store.Load();
         NotifyThrottleHours = s.NotifyThrottleHours;
+        ShowTrayIcon = s.ShowTrayIcon;
         MinimizeToTray = s.MinimizeToTray;
         CloseToTray = s.CloseToTray;
         StartMinimized = s.StartMinimized;
@@ -172,11 +170,8 @@ public partial class SettingsViewModel : ObservableObject
     {
         var s = _store.Load();
 
-        var trayChanged = s.MinimizeToTray != MinimizeToTray
-                          || s.CloseToTray != CloseToTray
-                          || s.StartMinimized != StartMinimized;
-
         s.NotifyThrottleHours = Math.Max(0, NotifyThrottleHours);
+        s.ShowTrayIcon = ShowTrayIcon;
         s.MinimizeToTray = MinimizeToTray;
         s.CloseToTray = CloseToTray;
         s.StartMinimized = StartMinimized;
@@ -188,7 +183,8 @@ public partial class SettingsViewModel : ObservableObject
         AtlasLog.Configure(s.LogPath, s.LogLevel);
         AtlasLog.Info($"Settings saved: {Exclusions.Count} exclusion(s), log level {LogLevel}.");
 
-        if (trayChanged) TrayChangePending = true;
+        // No "restart to apply" note any more: ApplySettings hands the saved object to the tray
+        // manager, which turns its icon and the shutdown mode on or off there and then.
         _catalog.ApplySettings(s);
         StatusMessage = "Saved.";
     }

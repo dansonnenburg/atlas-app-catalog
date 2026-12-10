@@ -1190,7 +1190,15 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         // leaves the badges correct.
         if (_lastInstalled is not null && _lastUpgrades is not null) RecomputeFromCached();
         else _ = RefreshInstalledAsync();
+
+        SettingsApplied?.Invoke(settings);
     }
+
+    /// <summary>Raised after a settings save has been applied, carrying the saved object. What
+    /// listens is the tray manager, which owns behaviour outside this view model's reach (the
+    /// notification-area icon and the shutdown mode) and would otherwise be holding the settings
+    /// object from startup.</summary>
+    public event Action<AppCatalogSettings>? SettingsApplied;
 
     internal static string SourceLabel(string source) => source switch
     {

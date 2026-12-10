@@ -98,13 +98,12 @@
           </StackPanel>
           <TextBlock Text="{Binding ThrottleLabel}" Classes="dim"/>
 
-          <CheckBox Content="Minimise to the tray instead of the taskbar" IsChecked="{Binding MinimizeToTray}"/>
+          <CheckBox Content="Show the Atlas icon in the notification area" IsChecked="{Binding ShowTrayIcon}"
+                    ToolTip.Tip="Turning this off is ignored while close-to-tray is on, which would otherwise hide the window with nothing left to click."/>
+          <CheckBox Content="Minimise to the notification area instead of the taskbar" IsChecked="{Binding MinimizeToTray}"/>
           <CheckBox Content="Close to the tray instead of exiting" IsChecked="{Binding CloseToTray}"
                     ToolTip.Tip="With this on, Exit on the tray menu is how you quit."/>
           <CheckBox Content="Start hidden in the tray" IsChecked="{Binding StartMinimized}"/>
-          <TextBlock Classes="dim" TextWrapping="Wrap" Foreground="#E2B35A"
-                     IsVisible="{Binding TrayChangePending}"
-                     Text="Tray settings are applied when Atlas starts - restart it to see this change."/>
         </StackPanel>
       </Border>
 
