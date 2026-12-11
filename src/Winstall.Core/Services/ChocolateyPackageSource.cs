@@ -1,5 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.Versioning;
+using System.Text.RegularExpressions;
+using System.Xml.Linq;
+using Microsoft.Win32;
 using Winstall.Models;
 
 namespace Winstall.Services;
@@ -49,7 +53,131 @@ public sealed class ChocolateyPackageSource : IPackageSource
         => await RunAsync(new[] { "install", package.Id, "-y", "--no-progress" }, $"install {package.Id}", log, ct);
 
     public async Task<ActionResult> UpgradeAsync(PackageSearchResult package, Action<string> log, CancellationToken ct = default)
-        => await RunAsync(new[] { "upgrade", package.Id, "-y", "--no-progress" }, $"upgrade {package.Id}", log, ct);
+    {
+        var current = await AlreadyCurrentVersionAsync(package.Id, ct);
+        if (current is null)
+            return await RunAsync(new[] { "upgrade", package.Id, "-y", "--no-progress" }, $"upgrade {package.Id}", log, ct);
+
+        // The app updated itself past Chocolatey's record. Re-running the package script would only
+        // reinstall the same version - and a broken script (paint.net 5.2.1: it names an MSI the
+        // package doesn't contain) fails every night. Record the new version without the script.
+        log($"{package.Name} is already at {current}; recording it in Chocolatey without reinstalling.");
+        var result = await RunAsync(new[] { "upgrade", package.Id, "-y", "--no-progress", "--skip-powershell" },
+            $"upgrade {package.Id} --skip-powershell", log, ct);
+        return result.Success
+            ? ActionResult.Ok($"{package.Name} was already at {current}; Chocolatey's record now matches.")
+            : result;
+    }
+
+    /// <summary>The app's own installed version when it is already at the version Chocolatey would
+    /// install, else null (run the package normally). Local checks first; the feed is asked only
+    /// when the app is ahead of Chocolatey's record.</summary>
+    private static async Task<string?> AlreadyCurrentVersionAsync(string id, CancellationToken ct)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        try
+        {
+            var root = ChocolateyRoot();
+            var recorded = RecordedVersion(root, id);
+            if (recorded is null) return null;
+            var names = SnapshotDisplayNames(root, id, recorded);
+            var installed = names.SelectMany(UninstallDisplayVersions).ToList();
+            if (!installed.Any(v => CompareVersions(v, recorded) > 0)) return null;
+
+            var (started, exit, stdout, _) = await Cli.CaptureAsync("choco", new[] { "search", id, "--exact", "-r" }, ct);
+            if (!started || exit != 0) return null;
+            var available = ParseList(stdout).FirstOrDefault(r => r.Id.Equals(id, StringComparison.OrdinalIgnoreCase))?.Version;
+            return RecordOnlyVersion(recorded, installed, available);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; } // any doubt: run the package as before
+    }
+
+    /// <summary>The installed app version that makes a script run pointless: newer than Chocolatey's
+    /// record, at least the available version, and on the same major version as it (a guard against
+    /// uninstall entries whose DisplayVersion uses another scheme). Null = run the package.</summary>
+    public static string? RecordOnlyVersion(string recorded, IEnumerable<string> installedVersions, string? available)
+    {
+        if (string.IsNullOrWhiteSpace(available) || Numbers(available).Length == 0) return null;
+        return installedVersions
+            .Where(v => Numbers(v).Length > 0)
+            .Where(v => CompareVersions(v, recorded) > 0)
+            .Where(v => Numbers(v)[0] == Numbers(available)[0])
+            .Where(v => CompareVersions(v, available) >= 0)
+            .OrderByDescending(v => v, Comparer<string>.Create(CompareVersions))
+            .FirstOrDefault();
+    }
+
+    /// <summary>Compares the leading numeric segments both versions have. Extra segments are ignored,
+    /// so a Chocolatey fix version (5.2.1.20261210) equals the app's 5.2.1 - it repackages the same
+    /// app. Text after the numbers ("1.2 (x64)") is ignored.</summary>
+    public static int CompareVersions(string a, string b)
+    {
+        var x = Numbers(a); var y = Numbers(b);
+        for (var i = 0; i < Math.Min(x.Length, y.Length); i++)
+            if (x[i] != y[i]) return x[i].CompareTo(y[i]);
+        return 0;
+    }
+
+    private static long[] Numbers(string v)
+    {
+        var m = Regex.Match(v ?? "", @"^\s*v?(\d+(?:\.\d+)*)");
+        return m.Success
+            ? m.Groups[1].Value.Split('.').Select(p => long.TryParse(p, out var n) ? n : 0).ToArray()
+            : System.Array.Empty<long>();
+    }
+
+    /// <summary>The DisplayNames Chocolatey recorded for the package's install, from its registry
+    /// snapshot (<c>.chocolatey\&lt;id&gt;.&lt;version&gt;\.registry</c>). The key paths in it go stale when
+    /// an app updates itself under a new product code, so match on the name.</summary>
+    public static IReadOnlyList<string> SnapshotDisplayNames(string chocoRoot, string id, string version)
+    {
+        var file = Path.Combine(chocoRoot, ".chocolatey", $"{id}.{version}", ".registry");
+        if (!File.Exists(file)) return System.Array.Empty<string>();
+        return XDocument.Load(file).Descendants("key")
+            .Select(k => (string?)k.Attribute("displayName"))
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Select(n => n!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    /// <summary>The version Chocolatey has recorded for a package, from its lib folder's nuspec.</summary>
+    public static string? RecordedVersion(string chocoRoot, string id)
+    {
+        var file = Path.Combine(chocoRoot, "lib", id, id + ".nuspec");
+        if (!File.Exists(file)) return null;
+        return XDocument.Load(file).Descendants().FirstOrDefault(e => e.Name.LocalName == "version")?.Value.Trim();
+    }
+
+    private static string ChocolateyRoot() =>
+        Environment.GetEnvironmentVariable("ChocolateyInstall") is { Length: > 0 } r
+            ? r
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "chocolatey");
+
+    [SupportedOSPlatform("windows")]
+    private static IEnumerable<string> UninstallDisplayVersions(string displayName)
+    {
+        var keys = new[]
+        {
+            (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+            (Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"),
+        };
+        foreach (var (hive, path) in keys)
+        {
+            using var root = hive.OpenSubKey(path);
+            if (root is null) continue;
+            foreach (var sub in root.GetSubKeyNames())
+            {
+                using var key = root.OpenSubKey(sub);
+                if (key?.GetValue("DisplayName") is string name
+                    && name.Equals(displayName, StringComparison.OrdinalIgnoreCase)
+                    && key.GetValue("DisplayVersion") is string version)
+                    yield return version;
+            }
+        }
+    }
 
     public async Task<ActionResult> UninstallAsync(PackageSearchResult package, Action<string> log, CancellationToken ct = default)
         => await RunAsync(new[] { "uninstall", package.Id, "-y" }, $"uninstall {package.Id}", log, ct);
