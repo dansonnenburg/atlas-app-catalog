@@ -105,7 +105,8 @@ public partial class ScheduleSettingsViewModel : ObservableObject
         {
             var status = await _scheduler.QueryAsync(AtlasConstants.UpdateTaskName);
             var install = await _scheduler.QueryAsync(AtlasConstants.InstallTaskName);
-            ScheduleExists = status.Exists || install.Exists;
+            var userInstall = await _scheduler.QueryAsync(AtlasConstants.UserInstallTaskName);
+            ScheduleExists = status.Exists || install.Exists || userInstall.Exists;
 
             if (!ScheduleExists)
             {
@@ -117,7 +118,9 @@ public partial class ScheduleSettingsViewModel : ObservableObject
             if (status.Exists)
                 parts.Add("check" + (string.IsNullOrWhiteSpace(status.NextRunTime) ? "" : $" next {status.NextRunTime}"));
             if (install.Exists)
-                parts.Add("install" + (string.IsNullOrWhiteSpace(install.NextRunTime) ? "" : $" next {install.NextRunTime}"));
+                parts.Add("all-users install" + (string.IsNullOrWhiteSpace(install.NextRunTime) ? "" : $" next {install.NextRunTime}"));
+            if (userInstall.Exists)
+                parts.Add("your apps" + (string.IsNullOrWhiteSpace(userInstall.NextRunTime) ? "" : $" next {userInstall.NextRunTime}"));
             ScheduleStatus = "Scheduled checks are ON - " + string.Join("; ", parts) + ".";
         }
         catch (Exception ex)
@@ -151,37 +154,31 @@ public partial class ScheduleSettingsViewModel : ObservableObject
             settings.RunWhetherLoggedOn = RunWhetherLoggedOn;
             settings.StartWhenAvailable = StartWhenAvailable;
 
-            var options = settings.ToScheduleOptions();
+            // The whole layout comes from one pure plan (ScheduleTaskPlan), so what gets registered
+            // and what gets removed can never disagree. Registering the elevated install task costs
+            // one UAC prompt here - and never again: it then runs elevated, unattended.
+            var (register, remove) = ScheduleTaskPlan.For(settings);
+            var problems = new List<string>();
+            var anyOk = false;
 
-            // Unsplit: one task on the chosen cadence, doing whatever AutoInstall says - the original
-            // behaviour. Split: that cadence becomes the install window and a second, lighter task
-            // does notify-only checks every few hours.
-            var mainArg = SplitCheckTask && AutoInstall
-                ? AtlasConstants.UpdateAllArg
-                : AtlasConstants.CheckUpdatesArg;
-            var mainTask = SplitCheckTask ? AtlasConstants.InstallTaskName : AtlasConstants.UpdateTaskName;
+            foreach (var name in remove)
+                await _scheduler.DeleteAsync(name, elevateIfDenied: true);
 
-            var result = await _scheduler.RegisterAsync(
-                exe, settings.ToSchedule(), mainTask, mainArg, options);
-
-            if (SplitCheckTask)
+            foreach (var task in register)
             {
-                var check = await _scheduler.RegisterAsync(
-                    exe, settings.ToCheckSchedule(), AtlasConstants.UpdateTaskName,
-                    AtlasConstants.CheckUpdatesArg, settings.ToCheckScheduleOptions());
-                if (!check.Success) ScheduleStatus = $"Check task: {check.Message} {check.Details}".Trim();
-            }
-            else
-            {
-                // Leave no orphan behind when the user turns the split back off.
-                await _scheduler.DeleteAsync(AtlasConstants.InstallTaskName);
+                var r = await _scheduler.RegisterAsync(exe, task.Schedule, task.Name, task.Arguments, task.Options);
+                if (r.Success) { anyOk = true; continue; }
+                problems.Add(task.Elevated
+                    ? $"{task.Name}: {r.Message} Without it, apps installed for all users (and Chocolatey) won't update automatically."
+                    : $"{task.Name}: {r.Message}");
             }
 
-            settings.ScheduleEnabled = result.Success;
+            settings.ScheduleEnabled = anyOk;
+            settings.InstallTasksV2 = true;
             _store.Save(settings);
 
-            if (!result.Success) ScheduleStatus = $"{result.Message} {result.Details}".Trim();
             await RefreshStatusAsync();
+            if (problems.Count > 0) ScheduleStatus = string.Join(" ", problems);
         }
         finally
         {
@@ -196,8 +193,8 @@ public partial class ScheduleSettingsViewModel : ObservableObject
         Busy = true;
         try
         {
-            await _scheduler.DeleteAsync(AtlasConstants.UpdateTaskName);
-            await _scheduler.DeleteAsync(AtlasConstants.InstallTaskName);
+            foreach (var name in ScheduleTaskPlan.AllTaskNames)
+                await _scheduler.DeleteAsync(name, elevateIfDenied: true);
             var settings = _store.Load();
             settings.ScheduleEnabled = false;
             _store.Save(settings);

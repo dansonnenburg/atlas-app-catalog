@@ -26,6 +26,13 @@ public sealed class DeploymentSpec
     public DeployOperation Operation { get; set; } = DeployOperation.Install;
     public DeployUiMode Mode { get; set; } = DeployUiMode.Interactive;
 
+    /// <summary>Whether an interactive deploy should relaunch itself with administrator rights first.
+    /// True by default, which is what it always did. The caller turns it off for a package installed
+    /// just for this user (a portable app, an MSIX, or anything registered only in HKCU): winget
+    /// REFUSES those from an administrator process with 0x8A15007D, ADMIN_CONTEXT_ACTION_PROHIBITED -
+    /// which is exactly how installing Claude Code from Atlas failed.</summary>
+    public bool Elevate { get; set; } = true;
+
     // --- winget target ---
     public string? WingetId { get; set; }
     public string WingetSource { get; set; } = "winget";

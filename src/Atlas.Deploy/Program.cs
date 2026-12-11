@@ -35,7 +35,9 @@ internal static class Program
         // Machine-wide installers (OBS etc.) need admin. In interactive mode, relaunch elevated once
         // (a single UAC) so the whole flow - close blockers, install, block-execution - has the rights
         // it needs; otherwise winget's own mid-install elevation gets cancelled (0x800704C7).
-        if (OperatingSystem.IsWindows() && spec.Mode == DeployUiMode.Interactive && !IsElevated())
+        // Not for a per-user package (spec.Elevate false): winget refuses those from an administrator
+        // process (0x8A15007D), so elevating here is what would break them.
+        if (OperatingSystem.IsWindows() && spec.Mode == DeployUiMode.Interactive && spec.Elevate && !IsElevated())
             return RelaunchElevated(args);
 
         // Silent / NonInteractive: run headless (no window), auto-closing blockers.

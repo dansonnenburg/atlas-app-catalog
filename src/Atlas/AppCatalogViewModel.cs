@@ -85,6 +85,13 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     private readonly InstallQueue _queue;
     private CancellationTokenSource? _searchCts;
 
+    /// <summary>Raised while the queue has work, so an unattended run stands down only then - not
+    /// merely because the window exists, which (with Atlas living in the tray) would be always.</summary>
+    private readonly UiBusySignal _busySignal = new();
+
+    /// <summary>The all-users half of Update all. Settable so tests can substitute schtasks and UAC.</summary>
+    internal MachineUpdatePass MachinePass { get; set; } = new();
+
     /// <summary>Ops currently queued or running, newest last. Bound by the action bar so the user can
     /// see and cancel the batch.</summary>
     public ObservableCollection<AppOperation> ActiveOperations { get; } = new();
@@ -108,6 +115,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
 
     private void RefreshQueueState()
     {
+        _busySignal.Set(ActiveOperations.Count > 0);
         OnPropertyChanged(nameof(HasActiveOperations));
         OnPropertyChanged(nameof(QueueSummary));
         CancelAllCommand.NotifyCanExecuteChanged();
@@ -233,70 +241,28 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         await Installed.EnsureLoadedAsync();
     }
 
-    /// <summary>Chocolatey is on this box but Atlas cannot drive it, because choco needs administrator
-    /// rights and this process has none. Worth saying up front: unelevated, every choco operation
-    /// fails the same way - a warning, a 20-second "do you want to continue?" that nothing answers,
-    /// then "Chocolatey actions require an elevated process". -y does not answer that prompt. Better
-    /// to say so once, here, than to let each package fail with a wall of text.</summary>
-    public bool NeedsElevationForChocolatey =>
-        !Elevation.IsElevated &&
-        _registry.Available.Any(s => string.Equals(s.Id, "chocolatey", StringComparison.OrdinalIgnoreCase));
+    /// <summary>Whether this window is running as administrator. Since 1.8.0 that is the WRONG mode,
+    /// not the fix it used to be: winget refuses to install or update an app installed just for this
+    /// user from an administrator process (0x8A15007D), and Atlas now asks for administrator approval
+    /// itself, only for the work that needs it. Settable so tests can exercise both states.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowElevationNotice))]
+    private bool runningElevated = Elevation.IsElevated;
 
-    /// <summary>The banner is a one-off, not a nag: dismissing it hides it for this run only, so the
-    /// next launch still tells you if choco is still out of reach.</summary>
+    /// <summary>The banner is a one-off, not a nag: dismissing it hides it for this run only.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowElevationNotice))]
     private bool elevationNoticeDismissed;
 
-    /// <summary>Whether anything at all on this box is out of Atlas's reach for want of admin rights.
-    /// Independent of the dismissal, so a later batch can still explain itself.</summary>
-    public bool NeedsElevationForAnything => NeedsElevationForChocolatey || NeedsAdminCount > 0;
+    public bool ShowElevationNotice => RunningElevated && !ElevationNoticeDismissed;
 
-    public bool ShowElevationNotice =>
-        (NeedsElevationForChocolatey || NeedsAdminCount > 0) && !ElevationNoticeDismissed;
-
-    /// <summary>What the notice says. Two different things need the same single UAC prompt, and which
-    /// of them applies changes what the user should expect afterwards, so the text names the real one
-    /// rather than covering both vaguely.</summary>
-    public string ElevationNoticeText
-    {
-        get
-        {
-            var apps = NeedsAdminCount == 1 ? "1 app is" : $"{NeedsAdminCount} apps are";
-            return (NeedsAdminCount > 0, NeedsElevationForChocolatey) switch
-            {
-                (true, true) =>
-                    $"Atlas is not running as administrator. {apps} installed for all users and cannot be " +
-                    "updated until it is, and Chocolatey installs and updates will fail.",
-                (true, false) =>
-                    $"Atlas is not running as administrator, so {apps} installed for all users and cannot " +
-                    "be updated until it is.",
-                _ =>
-                    "Chocolatey is installed, but Atlas is not running as administrator - Chocolatey installs " +
-                    "and updates will fail until it is.",
-            };
-        }
-    }
+    public string ElevationNoticeText =>
+        "Atlas is running as administrator, so apps installed just for you can't be installed or updated " +
+        "from this window - winget refuses them. Close Atlas and open it normally: it asks for administrator " +
+        "approval by itself, only for the apps that need it.";
 
     [RelayCommand]
     private void DismissElevationNotice() => ElevationNoticeDismissed = true;
-
-    /// <summary>Start an elevated Atlas and stand down. Only closes this instance once the new one is
-    /// actually starting: Atlas holds a single-instance slot, so exiting first and THEN having the UAC
-    /// prompt declined would leave the user with no window at all.</summary>
-    [RelayCommand]
-    private void RestartElevated()
-    {
-        if (!Elevation.TryRelaunchElevated())
-        {
-            StatusMessage = "Atlas was not restarted - administrator rights were declined or unavailable.";
-            return;
-        }
-
-        AtlasLog.Info("Restarting with administrator rights, so Chocolatey can be used.");
-        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.Shutdown();
-    }
 
     // ---- Draggable pane sizes -------------------------------------------------------------------
     //
@@ -437,13 +403,6 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
 
     public string HeldLabel => HeldCount == 1 ? "1 held" : $"{HeldCount} held";
 
-    /// <summary>Of the badged updates, how many cannot be taken at all because the app is installed
-    /// for all users and Atlas is not elevated. Counted at detection so the notice can state a number
-    /// instead of the user discovering it one failed install at a time.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowElevationNotice))]
-    [NotifyPropertyChangedFor(nameof(ElevationNoticeText))]
-    private int needsAdminCount;
 
     /// <summary>winget and the Microsoft Store share winget's scope behaviour; the other managers do
     /// not go through it at all.</summary>
@@ -486,7 +445,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         // Installs are serialized by the queue but prepared in parallel; every observable mutation is
         // marshalled back onto the UI thread because the workers run on the thread pool.
         _queue = new InstallQueue(
-            new PackageOperationExecutor(_registry, _deploy, AppendLog),
+            new PackageOperationExecutor(_registry, _deploy, AppendLog, new ElevatedRunner()),
             AppendLog,
             action => Dispatcher.UIThread.Post(action));
 
@@ -503,7 +462,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
 
     public bool CanSearch => !Busy && !string.IsNullOrWhiteSpace(Query);
 
-    public bool CanUpdateAll => HasUpdates;
+    public bool CanUpdateAll => HasUpdates && !MachinePassRunning;
 
     public bool CanInstallSelected => SelectedCount > 0;
 
@@ -881,12 +840,12 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         try
         {
             var sameVersion = 0;
-            // One registry pass for the whole catalog. Needed whether or not we are elevated: when we
-            // are, the same apps still need the ALLUSERS override to install; when we are not, they
-            // cannot be updated at all and the rows have to say so.
+            // One registry pass for the whole catalog: which installed apps are registered for all
+            // users. That no longer BLOCKS anything - Update all sends them through the elevated pass -
+            // but it decides which pass, because the per-user half must never run elevated.
             var machineOnly = OperatingSystem.IsWindows()
-                ? MachineScopeDetector.MachineOnlyMsiDisplayNames()
-                : null;
+                ? MachineScopeDetector.MachineOnlyDisplayNames()
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var t in _tiles)
             {
                 var isInstalled = installed.TryGetValue(t.Id, out var ver);
@@ -907,18 +866,15 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
                 // winget's own name for an ARP-matched package is the uninstall entry's DisplayName,
                 // which is what the registry is keyed by; the catalog's display name is a label we
                 // chose and need not match. Prefer winget's, fall back to ours.
-                t.NeedsAdminToUpdate = machineOnly is not null
-                                       && !Elevation.IsElevated
-                                       && t.UpdateAvailable
-                                       && IsWingetFamilySource(t.Source)
-                                       && machineOnly.Contains(up?.Name ?? t.Name);
+                t.IsMachineScope = isInstalled &&
+                    UpdateScopeRouter.ScopeOf(t.Source, up?.Name ?? t.Name, machineOnly) == UpdateScope.Machine;
+                t.NeedsAdminToUpdate = false;
 
                 if (offered is not null && pending is null && isInstalled
                     && !_settings.IsExcluded(t.Id, offered)) sameVersion++;
             }
             UpdateCount = _tiles.Count(t => t.UpdateAvailable);
             HeldCount = _tiles.Count(t => t.UpdateAvailable && t.IsPinned);
-            NeedsAdminCount = _tiles.Count(t => t.UpdateAvailable && !t.IsPinned && t.NeedsAdminToUpdate);
             // The filter is built on UpdateAvailable, which has just been recomputed, so the view has
             // to be rebuilt too. And if nothing is outdated any more the chip is hidden - leaving the
             // filter on would strand the user in an empty catalog with nothing left to click.
@@ -930,7 +886,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
             AtlasLog.Info($"Detection: {installed.Count} installed, {upgrades.Count} outdated, " +
                           $"{UpdateCount} badged after exclusions" +
                           (HeldCount > 0 ? $", {HeldCount} of them held" : "") +
-                          (NeedsAdminCount > 0 ? $", {NeedsAdminCount} need administrator rights" : "") +
+                          $", {_tiles.Count(t => t.UpdateAvailable && t.IsMachineScope)} of them installed for all users" +
                           (sameVersion > 0 ? $", {sameVersion} ignored as not actually newer." : "."));
         }
         catch (Exception ex)
@@ -1069,30 +1025,101 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     /// <summary>Queue an update for every outdated app on show. Scoped to the visible tiles, which is
     /// what the "N updates available" badge counts; a per-app failure doesn't stop the others.</summary>
     [RelayCommand(CanExecute = nameof(CanUpdateAll))]
-    private Task UpdateAll()
+    private async Task UpdateAll()
     {
         // Held apps are filtered out HERE, explicitly - not via UpdateAvailable. They badge on
         // purpose, so selecting on the badge (which is all this used to do) would sweep every held
         // app straight back into the batch the pin exists to keep it out of.
         var held = _tiles.Count(t => t.UpdateAvailable && t.IsPinned);
-        var needsAdmin = NeedsAdminCount;
-        var ops = _tiles.Where(t => IsAutoUpdateTarget(t.UpdateAvailable, t.IsPinned, t.Busy, t.NeedsAdminToUpdate))
-                        .Select(t => new AppOperation(t, DeployOperation.Upgrade) { Quiet = true })
-                        .ToArray();
-        if (ops.Length == 0)
+        var targets = _tiles.Where(t => IsAutoUpdateTarget(t.UpdateAvailable, t.IsPinned, t.Busy)).ToList();
+        var (mine, allUsers) = SplitByScope(targets, t => t.IsMachineScope);
+
+        if (mine.Count == 0 && allUsers.Count == 0)
         {
-            StatusMessage =
-                needsAdmin > 0 ? $"Nothing can be updated here - {needsAdmin} app(s) need administrator rights. Restart Atlas as administrator."
-                : held > 0 ? $"Nothing to update - {held} app(s) are held. Update a held app from its own tile."
+            StatusMessage = held > 0
+                ? $"Nothing to update - {held} app(s) are held. Update a held app from its own tile."
                 : "Nothing to update.";
-            return Task.CompletedTask;
+            return;
         }
-        var aside = new List<string>();
-        if (held > 0) aside.Add($"{held} held");
-        if (needsAdmin > 0) aside.Add($"{needsAdmin} need administrator rights");
-        if (aside.Count > 0)
-            StatusMessage = $"Updating {ops.Length} app(s); {string.Join(" and ", aside)}, left alone.";
-        return QueueAsync(ops);
+        if (held > 0) StatusMessage = $"Updating {targets.Count} app(s); {held} held, left alone.";
+
+        // Two halves, because winget will not let one process do both: apps installed just for you
+        // run here, with normal rights; apps installed for all users (and Chocolatey) run elevated.
+        if (mine.Count > 0)
+            await QueueAsync(mine.Select(t => new AppOperation(t, DeployOperation.Upgrade) { Quiet = true }).ToArray());
+
+        if (allUsers.Count > 0)
+            await RunMachinePassAsync(allUsers.Count);
+    }
+
+    /// <summary>Partition update targets into the normal-rights half and the elevated half. Pure.</summary>
+    internal static (List<T> User, List<T> Machine) SplitByScope<T>(IEnumerable<T> targets, Func<T, bool> isMachineScope)
+    {
+        var user = new List<T>();
+        var machine = new List<T>();
+        foreach (var t in targets) (isMachineScope(t) ? machine : user).Add(t);
+        return (user, machine);
+    }
+
+    /// <summary>True while the all-users pass runs, so Update all cannot be started twice.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(UpdateAllCommand))]
+    private bool machinePassRunning;
+
+    private async Task RunMachinePassAsync(int count)
+    {
+        MachinePassRunning = true;
+        ShowLog = true;
+        StatusMessage = $"Updating {count} app(s) installed for all users...";
+        var logPath = System.IO.Path.Combine(new AppCatalogSettingsStore().DirectoryPath, "scheduled-update.log");
+        var before = FileLength(logPath);
+        try
+        {
+            var outcome = await MachinePass.RunAsync(AppendLog);
+            AppendNewLogText(logPath, before);
+            StatusMessage = outcome switch
+            {
+                MachinePassOutcome.Declined =>
+                    "Apps installed for all users were not updated - administrator approval was declined.",
+                MachinePassOutcome.Failed =>
+                    "Some apps installed for all users could not be updated - see the log.",
+                _ => "Apps installed for all users: update finished.",
+            };
+        }
+        catch (Exception ex)
+        {
+            AtlasLog.Error("All-users update pass failed", ex);
+            StatusMessage = $"Updating apps installed for all users failed: {ex.Message}";
+        }
+        finally
+        {
+            MachinePassRunning = false;
+        }
+        await RefreshInstalledAsync();
+    }
+
+    private static long FileLength(string path)
+    {
+        try { return System.IO.File.Exists(path) ? new System.IO.FileInfo(path).Length : 0; }
+        catch { return 0; }
+    }
+
+    /// <summary>Show what the elevated pass wrote, since its own output cannot cross the elevation
+    /// boundary: it logs to scheduled-update.log, and this appends whatever is new.</summary>
+    private void AppendNewLogText(string path, long from)
+    {
+        try
+        {
+            if (!System.IO.File.Exists(path)) return;
+            using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read,
+                System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
+            if (fs.Length <= from) return;
+            fs.Seek(from, System.IO.SeekOrigin.Begin);
+            using var reader = new System.IO.StreamReader(fs);
+            var text = reader.ReadToEnd();
+            Dispatcher.UIThread.Post(() => InstallLog += text);
+        }
+        catch { /* the log is a convenience */ }
     }
 
     /// <summary>Queue an install for every selected app that isn't already installed. Goes through the

@@ -58,6 +58,9 @@ public partial class SettingsViewModel : ObservableObject
     // --- tray ------------------------------------------------------------------------------------
 
     [ObservableProperty] private bool showTrayIcon;
+
+    /// <summary>Start Atlas at logon, hidden in the tray (a per-user Run entry; no prompt needed).</summary>
+    [ObservableProperty] private bool startWithWindows;
     [ObservableProperty] private bool minimizeToTray;
     [ObservableProperty] private bool closeToTray;
     [ObservableProperty] private bool startMinimized;
@@ -92,6 +95,7 @@ public partial class SettingsViewModel : ObservableObject
         var s = _store.Load();
         NotifyThrottleHours = s.NotifyThrottleHours;
         ShowTrayIcon = s.ShowTrayIcon;
+        StartWithWindows = s.StartWithWindows;
         MinimizeToTray = s.MinimizeToTray;
         CloseToTray = s.CloseToTray;
         StartMinimized = s.StartMinimized;
@@ -172,6 +176,7 @@ public partial class SettingsViewModel : ObservableObject
 
         s.NotifyThrottleHours = Math.Max(0, NotifyThrottleHours);
         s.ShowTrayIcon = ShowTrayIcon;
+        s.StartWithWindows = StartWithWindows;
         s.MinimizeToTray = MinimizeToTray;
         s.CloseToTray = CloseToTray;
         s.StartMinimized = StartMinimized;

@@ -128,6 +128,13 @@ public partial class AppTileViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(NeedsUpdate))]
     private bool needsAdminToUpdate;
 
+    /// <summary>Installed for all users (or managed by Chocolatey), so changing it needs administrator
+    /// rights. Not a blocker any more - since 1.8.0 Atlas routes these through the elevated pass (the
+    /// automatic-update task, or one UAC prompt) instead of refusing them - but it decides WHICH pass,
+    /// because the other half of the catalog, apps installed just for this user, must never be run
+    /// elevated (winget 0x8A15007D).</summary>
+    public bool IsMachineScope { get; set; }
+
     /// <summary>Menu/button text for the pin toggle.</summary>
     public string PinLabel => IsPinned ? "Unhold (allow auto-update)" : "Hold at this version";
 

@@ -156,6 +156,21 @@ public sealed class AppCatalogSettings
     /// unpinned, which is far too much collateral for a tray default.</summary>
     public bool TrayDefaultsApplied { get; set; }
 
+    /// <summary>Start Atlas at logon, hidden in the notification area. On by default: Atlas is a tray
+    /// app now, and the tray is only useful if Atlas is in it. Uses the per-user Run key - Atlas runs
+    /// with normal rights, so nothing about starting it needs a prompt or a scheduled task.</summary>
+    public bool StartWithWindows { get; set; } = true;
+
+    /// <summary>One-shot stamp for the 1.8.0 start-with-Windows default, kept apart from the other
+    /// stamps for the same reason <see cref="TrayDefaultsApplied"/> is: so turning it off sticks.</summary>
+    public bool StartupDefaultsApplied { get; set; }
+
+    /// <summary>Set once the schedule has been saved in the 1.8.0 two-task layout (see
+    /// <c>ScheduleTaskPlan</c>). Until then a task registered by an older Atlas is still the
+    /// single-task kind, where <c>--check-updates</c> installs when auto-install is on; after it,
+    /// installing belongs to the dedicated <c>--update-all</c> tasks and a check only checks.</summary>
+    public bool InstallTasksV2 { get; set; }
+
     /// <summary>True when this app is held at its installed version.</summary>
     public bool IsPinned(string? appId)
     {
@@ -222,6 +237,23 @@ public sealed class AppCatalogSettings
     /// <summary>Options for the lighter notify-only check task: the same, minus the elevation. Asking
     /// what is outdated needs no rights, and a task that only ever reads should not hold admin.</summary>
     public ScheduleOptions ToCheckScheduleOptions() => ToScheduleOptions() with { Elevated = false };
+
+    /// <summary>Options for the elevated install task, which since 1.8.0 updates only apps installed
+    /// for all users (and Chocolatey). Always elevated - that is its whole purpose.</summary>
+    public ScheduleOptions ToMachineInstallOptions() => ToScheduleOptions() with { Elevated = true };
+
+    /// <summary>Options for the per-user install task. Never elevated: winget refuses to update an app
+    /// installed just for this user from an administrator process (0x8A15007D).</summary>
+    public ScheduleOptions ToUserInstallOptions() => ToScheduleOptions() with { Elevated = false };
+
+    /// <summary>The per-user pass runs <see cref="AtlasConstants.UserPassOffset"/> after the elevated
+    /// one, so the two never drive the package managers at once. For the every-N-hours cadence the
+    /// offset shifts the whole series, which is the same thing.</summary>
+    public CollectSchedule ToUserInstallSchedule()
+    {
+        var s = ToSchedule();
+        return s with { TimeOfDay = s.TimeOfDay.Add(AtlasConstants.UserPassOffset) };
+    }
 
     /// <summary>The cadence for the notify-only check task, when it is split out.</summary>
     public CollectSchedule ToCheckSchedule() => new()

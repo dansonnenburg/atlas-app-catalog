@@ -98,6 +98,28 @@ public class ViewSmokeTests
         window.Close();
     }
 
+    [AvaloniaFact]
+    public void The_start_with_Windows_checkbox_is_bound_to_the_setting()
+    {
+        var catalog = new AppCatalogViewModel();
+        catalog.ShowSettingsPageCommand.Execute(null);
+        catalog.SettingsPage.StartWithWindows = true;
+
+        var window = Host(new SettingsView(), catalog);
+
+        var box = window.GetLogicalDescendants()
+                        .OfType<CheckBox>()
+                        .FirstOrDefault(c => c.Content as string == "Start Atlas when you sign in to Windows");
+
+        Assert.NotNull(box);
+        Assert.True(box!.IsChecked);
+
+        catalog.SettingsPage.StartWithWindows = false;
+        Assert.False(box.IsChecked);
+
+        window.Close();
+    }
+
     /// <summary>Each switch must actually land on its own surface and turn the others off, since the
     /// three IsVisible flags are what the window binds.</summary>
     [AvaloniaFact]

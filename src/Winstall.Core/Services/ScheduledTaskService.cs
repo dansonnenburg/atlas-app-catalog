@@ -215,6 +215,11 @@ public sealed class ScheduledTaskService
             var viaXml = await RegisterFromXmlAsync(exePath, schedule, taskName, runArg, options, ct);
             if (viaXml.Success) return viaXml;
 
+            // No fallback for an elevated task. The flag form is always /RL LIMITED, and a "successful"
+            // limited copy of a task whose whole job needs admin would fail every run while the
+            // Settings page reported it scheduled.
+            if (options.Elevated) return viaXml;
+
             var fallback = await RegisterFromFlagsAsync(exePath, schedule, taskName, runArg, ct);
             return fallback.Success
                 ? ActionResult.Ok(
@@ -247,8 +252,14 @@ public sealed class ScheduledTaskService
             // schtasks is documented to want UTF-16 for /XML, and refuses some UTF-8 files.
             await File.WriteAllTextAsync(path, xml, System.Text.Encoding.Unicode, ct);
 
-            var (code, output) = await RunSchtasksAsync(
-                new[] { "/Create", "/TN", taskName, "/XML", path, "/F" }, ct);
+            var create = new[] { "/Create", "/TN", taskName, "/XML", path, "/F" };
+
+            // Registering a task that runs with highest privileges needs administrator rights itself.
+            // From a normal-rights Atlas that is ONE UAC prompt here, at save time - and never again:
+            // the task then runs elevated on its schedule, and on demand, without asking.
+            var (code, output) = options.Elevated && !IsProcessElevated()
+                ? await RunSchtasksElevatedAsync(create, ct)
+                : await RunSchtasksAsync(create, ct);
 
             return code == 0
                 ? ActionResult.Ok($"Scheduled: {Describe(schedule)}{DescribeOptions(options)}.", output)
@@ -271,13 +282,115 @@ public sealed class ScheduledTaskService
             ? Environment.UserName
             : $"{Environment.UserDomainName}\\{Environment.UserName}";
 
-    public async Task<ActionResult> DeleteAsync(string taskName, CancellationToken ct = default)
+    public async Task<ActionResult> DeleteAsync(string taskName, CancellationToken ct = default) =>
+        await DeleteAsync(taskName, elevateIfDenied: false, ct);
+
+    /// <summary>Remove a task. With <paramref name="elevateIfDenied"/>, a task this user may not delete
+    /// (one registered with highest privileges is owned by Administrators) is retried through one UAC
+    /// prompt. Tries without elevation first, so an ordinary task never costs a prompt.</summary>
+    public async Task<ActionResult> DeleteAsync(string taskName, bool elevateIfDenied, CancellationToken ct = default)
     {
         if (!OperatingSystem.IsWindows()) return ActionResult.Fail("Scheduled tasks require Windows.");
-        var (code, output) = await RunSchtasksAsync(new[] { "/Delete", "/TN", taskName, "/F" }, ct);
+        var args = new[] { "/Delete", "/TN", taskName, "/F" };
+        var (code, output) = await RunSchtasksAsync(args, ct);
+        if (code != 0 && elevateIfDenied && !IsProcessElevated() && (await QueryAsync(taskName, ct)).Exists)
+            (code, output) = await RunSchtasksElevatedAsync(args, ct);
         return code == 0
-            ? ActionResult.Ok("Scheduled collection removed.", output)
+            ? ActionResult.Ok("Scheduled task removed.", output)
             : ActionResult.Fail($"schtasks /Delete failed (exit {code}).", output);
+    }
+
+    /// <summary>Start a registered task now, as it is defined - including with highest privileges, if
+    /// that is how it was registered. No UAC prompt: the rights were granted when it was registered.</summary>
+    public async Task<ActionResult> RunNowAsync(string taskName, CancellationToken ct = default)
+    {
+        if (!OperatingSystem.IsWindows()) return ActionResult.Fail("Scheduled tasks require Windows.");
+        var (code, output) = await RunSchtasksAsync(new[] { "/Run", "/TN", taskName }, ct);
+        return code == 0
+            ? ActionResult.Ok($"Started {taskName}.", output)
+            : ActionResult.Fail($"schtasks /Run failed (exit {code}).", output);
+    }
+
+    /// <summary>Whether the task is running right now. False when it doesn't exist or can't be read.</summary>
+    public async Task<bool> IsRunningAsync(string taskName, CancellationToken ct = default)
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        var (code, output) = await RunSchtasksAsync(new[] { "/Query", "/TN", taskName, "/FO", "LIST" }, ct);
+        return code == 0 && ParseStatus(output) is { } s && s.Equals("Running", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>The "Status:" field of <c>schtasks /Query /FO LIST</c> output. Pure.</summary>
+    public static string? ParseStatus(string listOutput)
+    {
+        foreach (var line in listOutput.Split('\n'))
+        {
+            var idx = line.IndexOf("Status:", StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0) return line[(idx + "Status:".Length)..].Trim();
+        }
+        return null;
+    }
+
+    /// <summary>The task's registered definition as XML, or null when it doesn't exist. Lets a caller
+    /// check HOW a task is registered (run level, arguments), not merely that it is.</summary>
+    public async Task<string?> QueryXmlAsync(string taskName, CancellationToken ct = default)
+    {
+        if (!OperatingSystem.IsWindows()) return null;
+        var (code, output) = await RunSchtasksAsync(new[] { "/Query", "/TN", taskName, "/XML" }, ct);
+        return code == 0 ? output : null;
+    }
+
+    /// <summary>True when a task definition runs with highest privileges and passes
+    /// <paramref name="argumentFragment"/>. Pure.</summary>
+    public static bool IsElevatedWithArgs(string? taskXml, string argumentFragment) =>
+        taskXml is not null
+        && taskXml.Contains("<RunLevel>HighestAvailable</RunLevel>", StringComparison.OrdinalIgnoreCase)
+        && taskXml.Contains(argumentFragment, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether this process holds administrator rights. False off Windows or if the check
+    /// itself fails.</summary>
+    public static bool IsProcessElevated()
+    {
+        if (!OperatingSystem.IsWindows()) return false;
+        try
+        {
+            using var id = System.Security.Principal.WindowsIdentity.GetCurrent();
+            return new System.Security.Principal.WindowsPrincipal(id)
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>One command-line string from an argument list, quoted the way the Windows C runtime
+    /// splits it back apart. Needed for the elevated launch, which must go through ShellExecute and so
+    /// cannot use <see cref="ProcessStartInfo.ArgumentList"/>. Pure.</summary>
+    public static string JoinArgs(IEnumerable<string> args) =>
+        string.Join(" ", args.Select(a =>
+            a.Length > 0 && a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0
+                ? a
+                : "\"" + a.Replace("\"", "\\\"") + "\""));
+
+    /// <summary>schtasks through a UAC prompt. No output can be captured across the elevation
+    /// boundary, only the exit code; a declined prompt reports exit 1223 (ERROR_CANCELLED).</summary>
+    private static async Task<(int Code, string Output)> RunSchtasksElevatedAsync(
+        IReadOnlyList<string> args, CancellationToken ct = default)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("schtasks.exe", JoinArgs(args))
+            {
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden,
+            };
+            using var proc = Process.Start(psi);
+            if (proc is null) return (-1, "could not start schtasks with administrator rights");
+            await proc.WaitForExitAsync(ct);
+            return (proc.ExitCode, "");
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            return (1223, "administrator approval was declined");
+        }
     }
 
     /// <summary>Whether the task currently exists, plus its "Next Run Time" if reported.</summary>

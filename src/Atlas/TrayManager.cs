@@ -22,6 +22,7 @@ public sealed class TrayManager : IDisposable
     private AppCatalogSettings _settings;
     private readonly Func<Task>? _checkNow;
     private bool _attached;
+    private bool _startedHidden;
     private TrayIcon? _icon;
     private bool _exiting;
 
@@ -38,13 +39,17 @@ public sealed class TrayManager : IDisposable
     /// the three hide-to-tray behaviours each force an icon regardless: with close-to-tray on and
     /// no icon, closing the window would hide an app with nothing left to click - a lost app, and
     /// no way to quit it but Task Manager.</summary>
-    public bool Enabled => _settings.ShowTrayIcon
+    public bool Enabled => _startedHidden
+                           || _settings.ShowTrayIcon
                            || _settings.MinimizeToTray
                            || _settings.CloseToTray
                            || _settings.StartMinimized;
 
-    public void Attach()
+    /// <param name="startHidden">Start in the tray (a logon start, or "start hidden"). Forces the icon
+    /// for this run whatever the settings say - a hidden window with no icon would be unreachable.</param>
+    public void Attach(bool startHidden = false)
     {
+        _startedHidden = startHidden;
         // The window hooks go on whether or not there is an icon right now, because Update can turn
         // one on later and the handlers read the settings live.
         _window.Closing += OnClosing;
@@ -54,7 +59,7 @@ public sealed class TrayManager : IDisposable
         SyncIcon();
         SyncShutdownMode();
 
-        if (_settings.StartMinimized) Hide();
+        if (startHidden) Hide();
     }
 
     /// <summary>Take a freshly saved settings object, so a tray change applies on Save instead of

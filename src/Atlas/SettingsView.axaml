@@ -103,6 +103,8 @@
           <CheckBox Content="Minimise to the notification area instead of the taskbar" IsChecked="{Binding MinimizeToTray}"/>
           <CheckBox Content="Close to the tray instead of exiting" IsChecked="{Binding CloseToTray}"
                     ToolTip.Tip="With this on, Exit on the tray menu is how you quit."/>
+          <CheckBox Content="Start Atlas when you sign in to Windows" IsChecked="{Binding StartWithWindows}"
+                    ToolTip.Tip="Starts hidden in the notification area. Only an installed Atlas registers itself."/>
           <CheckBox Content="Start hidden in the tray" IsChecked="{Binding StartMinimized}"/>
         </StackPanel>
       </Border>

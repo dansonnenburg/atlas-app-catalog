@@ -105,7 +105,27 @@ public static class MachineScopeDetector
         catch { return false; }
     }
 
-    private static IEnumerable<string> MsiDisplayNames((RegistryKey Hive, string Path)[] keys)
+    /// <summary>Every app registered for all users and NOT also for this user, by DisplayName, of
+    /// any installer type - the set an unattended run must leave to the elevated pass.
+    ///
+    /// Wider than <see cref="MachineOnlyMsiDisplayNames"/> on purpose. That one decides who needs the
+    /// ALLUSERS override, which only means anything to an MSI. This one decides who needs
+    /// administrator rights at all: an Inno or NSIS app in Program Files asks for elevation just the
+    /// same, and in a scheduled task there is nobody to answer that prompt.</summary>
+    public static ISet<string> MachineOnlyDisplayNames()
+    {
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!OperatingSystem.IsWindows()) return set;
+
+        foreach (var name in DisplayNames(MachineKeys, msiOnly: false)) set.Add(name);
+        foreach (var name in DisplayNames(UserKeys, msiOnly: false)) set.Remove(name);
+        return set;
+    }
+
+    private static IEnumerable<string> MsiDisplayNames((RegistryKey Hive, string Path)[] keys) =>
+        DisplayNames(keys, msiOnly: true);
+
+    private static IEnumerable<string> DisplayNames((RegistryKey Hive, string Path)[] keys, bool msiOnly)
     {
         foreach (var (hive, path) in keys)
         {
@@ -124,7 +144,7 @@ public static class MachineScopeDetector
                     try
                     {
                         using var k = root.OpenSubKey(sub);
-                        if (IsMsiEntry(k)) name = (k?.GetValue("DisplayName") as string)?.Trim();
+                        if (!msiOnly || IsMsiEntry(k)) name = (k?.GetValue("DisplayName") as string)?.Trim();
                     }
                     catch { /* unreadable subkey - skip */ }
 

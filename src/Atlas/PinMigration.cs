@@ -101,7 +101,8 @@ public static class PinMigration
         var settings = store.Load();
 
         var changed = Apply(settings, DefaultPinnedIds());
-        changed |= TrayDefaults.Apply(settings);   // |= not ||=: both must run, whatever the first returns
+        changed |= TrayDefaults.Apply(settings);   // |= not ||=: every one must run, whatever the first returns
+        changed |= StartupDefaults.Apply(settings);
 
         if (changed)
         {

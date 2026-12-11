@@ -14,10 +14,26 @@ namespace Atlas;
 public static class HeadlessUpdateCheck
 {
 
+    /// <summary>Whether this run installs, or only checks. Pure.
+    ///
+    /// <c>--update-all</c> always installs. A plain <c>--check-updates</c> installs only for a schedule
+    /// registered by an Atlas older than 1.8.0, whose single task did both; since then installing is
+    /// the job of the dedicated <c>--update-all</c> tasks, and a check that also installed would race
+    /// them.</summary>
+    internal static bool WillInstall(bool forceUpdateAll, AppCatalogSettings settings) =>
+        forceUpdateAll || (settings.AutoInstall && !settings.InstallTasksV2);
+
     /// <summary>Runs the check. <paramref name="forceUpdateAll"/> (from --update-all) installs every
-    /// update regardless of the AutoInstall setting.</summary>
-    public static int Run(bool forceUpdateAll = false)
+    /// update regardless of the AutoInstall setting.
+    ///
+    /// <paramref name="scope"/> (from --scope) says which half of the catalog this run may touch; when
+    /// absent it follows this process's own token. Installs are ALWAYS scope-filtered, because winget
+    /// draws a hard line: all-users apps need administrator rights, and per-user apps are refused from
+    /// an administrator process (0x8A15007D). The elevated task takes one half and a normal-rights
+    /// task the other, and neither wastes a night failing at the half it cannot do.</summary>
+    public static int Run(bool forceUpdateAll = false, UpdateScope? scope = null)
     {
+        var passScope = scope ?? UpdateScopeRouter.ForToken(Elevation.IsElevated);
         var store = new AppCatalogSettingsStore();
         var logPath = Path.Combine(store.DirectoryPath, "scheduled-update.log");
 
@@ -39,7 +55,12 @@ public static class HeadlessUpdateCheck
             // thing the default pin exists to protect.
             var settings = PinMigration.LoadMigrated(store);
             AtlasLog.Configure(settings.LogPath, settings.LogLevel);
-            var runner = new UpdateRunner();
+            // Wait out anyone else's installer (an ansible run, Windows Update) rather than collide
+            // with it, and retry an update that still reports one busy.
+            var runner = new UpdateRunner(wait: new InstallerWait());
+            var machineOnly = OperatingSystem.IsWindows()
+                ? MachineScopeDetector.MachineOnlyDisplayNames()
+                : new System.Collections.Generic.HashSet<string>();
             var deferredForUi = false;
 
             // Two different filters on purpose. The COUNT (what gets reported and toasted) hides
@@ -49,6 +70,7 @@ public static class HeadlessUpdateCheck
             // the scheduled task cheerfully updated apps the user had excluded.
             bool Countable(PackageUpgrade u) => !settings.IsExcluded(u.Id, u.AvailableVersion);
             bool Updatable(PackageUpgrade u) => settings.MayAutoUpdate(u.Id, u.AvailableVersion);
+            bool InScope(PackageUpgrade u) => UpdateScopeRouter.ScopeOf(u, machineOnly) == passScope;
 
             var upgrades = runner.CheckAsync(Countable).GetAwaiter().GetResult();
             settings.LastCheckUtc = DateTime.UtcNow;
@@ -62,14 +84,16 @@ public static class HeadlessUpdateCheck
             }
 
             // Notify (throttled) unless we're about to auto-install everything anyway.
-            var willInstall = forceUpdateAll || settings.AutoInstall;
+            var willInstall = WillInstall(forceUpdateAll, settings);
 
-            // Never install underneath an open window. Both would be driving the same package
-            // managers at once, and the user's own queue has the better claim: they are watching it.
+            // Never install underneath the window's own queue while it is working. Both would be
+            // driving the same package managers at once, and the user's queue has the better claim:
+            // they are watching it. Merely having the window open no longer counts - Atlas lives in
+            // the tray from logon, so that test would have stopped every scheduled update for good.
             // The check itself is read-only, so it still runs and still notifies.
-            if (willInstall && SingleInstance.IsUiOpen())
+            if (willInstall && UiBusySignal.IsBusy())
             {
-                Log("Atlas is open - skipping the unattended install so it doesn't collide with the window's own queue.");
+                Log("Atlas's window is installing - skipping the unattended install so it doesn't collide with that queue.");
                 willInstall = false;
                 deferredForUi = true;
             }
@@ -92,8 +116,10 @@ public static class HeadlessUpdateCheck
 
             if (willInstall)
             {
-                Log(forceUpdateAll ? "Updating all (forced via --update-all)..." : "AutoInstall on - updating all...");
-                var result = runner.UpdateAllAsync(Log, Updatable).GetAwaiter().GetResult();
+                var who = passScope == UpdateScope.Machine ? "apps installed for all users" : "apps installed just for you";
+                Log((forceUpdateAll ? "Updating all (forced via --update-all)" : "AutoInstall on - updating all") +
+                    $": {who}...");
+                var result = runner.UpdateAllAsync(Log, Updatable, InScope).GetAwaiter().GetResult();
                 Log($"Result: {result.Summary}");
                 // Re-check so the recorded count reflects what's left (e.g. an app that failed, or
                 // one that was held - a held app is still an update that exists).

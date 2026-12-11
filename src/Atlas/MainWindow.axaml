@@ -281,20 +281,17 @@
       </Grid>
     </Border>
 
-    <!-- Chocolatey needs an elevated process. Unelevated, every choco operation dies the same way
-         (warning, a 20-second prompt nothing answers, "Chocolatey actions require an elevated
-         process"), so say it once up front and offer the single UAC prompt that fixes it. Docked
-         below the toolbar rather than inside it: the header/toolbar row has broken twice from
-         crowding and HeaderLayoutTests guards its geometry. -->
+    <!-- Shown only when Atlas itself was started as administrator, which since 1.8.0 is the wrong
+         mode: winget refuses per-user apps from an elevated process (0x8A15007D), and Atlas asks for
+         approval itself for the work that needs it. Docked below the toolbar rather than inside it:
+         the header/toolbar row has broken twice from crowding and HeaderLayoutTests guards its
+         geometry. -->
     <Border x:Name="ElevationNotice" DockPanel.Dock="Top" Background="#2E2616" Padding="20,10"
             BorderBrush="#F5B33C" BorderThickness="0,0,0,1"
             IsVisible="{Binding ShowElevationNotice}">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center"
                     Margin="12,0,0,0">
-          <Button Content="Restart as administrator" Classes="accent"
-                  Command="{Binding RestartElevatedCommand}"
-                  ToolTip.Tip="Start Atlas again with administrator rights and close this window."/>
           <Button Classes="chip" Content="✕" Command="{Binding DismissElevationNoticeCommand}"
                   ToolTip.Tip="Hide this for now. It returns next time Atlas starts."/>
         </StackPanel>

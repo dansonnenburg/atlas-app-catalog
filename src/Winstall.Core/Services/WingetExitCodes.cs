@@ -37,6 +37,40 @@ public static class WingetExitCodes
     /// needs administrator rights.</summary>
     public const int UninstallCommandFailed = unchecked((int)0x8A150030);
 
+    /// <summary>ADMIN_CONTEXT_ACTION_PROHIBITED: "not permitted from an administrator context on
+    /// packages installed within the user scope." winget refuses to install or update a per-user
+    /// package (a portable app, for one) from an elevated process. This is what broke the Claude
+    /// Code install on 2026-12-11: Atlas.Deploy relaunched itself as administrator for every
+    /// interactive op, and Claude Code's winget package is portable. The fix is the opposite of
+    /// the obvious one - run it WITHOUT admin.</summary>
+    public const int AdminContextProhibited = unchecked((int)0x8A15007D);
+
+    /// <summary>INSTALL_PACKAGE_IN_USE: the app is running.</summary>
+    public const int PackageInUse = unchecked((int)0x8A150101);
+
+    /// <summary>INSTALL_INSTALL_IN_PROGRESS: "Another installation is already in progress. Try again
+    /// later." The one winget code that means "wait and retry" - another installer (often an
+    /// ansible or Windows Update run) holds Windows Installer.</summary>
+    public const int InstallInProgress = unchecked((int)0x8A150102);
+
+    /// <summary>INSTALL_FILE_IN_USE: one of the app's files is held open.</summary>
+    public const int FileInUse = unchecked((int)0x8A150103);
+
+    /// <summary>msiexec's own ERROR_INSTALL_ALREADY_RUNNING, which some managers pass straight through.</summary>
+    public const int MsiAlreadyRunning = 1618;
+
+    /// <summary>Fixed wording for the busy case, so a caller that only has the message (an
+    /// <see cref="Winstall.Models.ActionResult"/> carries no exit code) can still recognise it.</summary>
+    public const string InstallInProgressText = "Another installation is already in progress.";
+
+    /// <summary>The result means another installer was busy, so the same operation is worth
+    /// retrying once it finishes.</summary>
+    public static bool IsInstallerBusy(int code) => code is InstallInProgress or MsiAlreadyRunning;
+
+    /// <summary>The message form of <see cref="IsInstallerBusy"/>.</summary>
+    public static bool IsInstallerBusyMessage(string? message) =>
+        message is not null && message.Contains(InstallInProgressText, StringComparison.Ordinal);
+
     /// <summary>Whether a code is in winget's own result range (so we can give it a winget-flavoured
     /// message rather than treating it like a raw installer code).</summary>
     public static bool IsWingetCode(int code) => (code & unchecked((int)0xFFFF0000)) == Base;
@@ -61,6 +95,11 @@ public static class WingetExitCodes
             "The installer refused to run. An app installed for all users can only be updated by an Atlas running as administrator.",
         UninstallCommandFailed =>
             "Removing the old version failed. This usually means the old version's installer registration is gone, so Windows cannot remove it - installing the new version directly is the way past it.",
+        AdminContextProhibited =>
+            "winget won't touch an app installed just for you from an administrator process. Install or update it with normal rights.",
+        PackageInUse => "The app is running. Close it and try again.",
+        FileInUse => "One of the app's files is in use. Close the app and try again.",
+        InstallInProgress or MsiAlreadyRunning => InstallInProgressText + " Another installer is running - try again when it finishes.",
         _ when IsWingetCode(code) => $"winget reported error 0x{(uint)code:X8}.",
         _ => $"exit code {code}.",
     };

@@ -13,6 +13,24 @@ public static class AtlasConstants
     /// one quiet window - one task doing both forces a single compromise interval.</summary>
     public const string InstallTaskName = "Atlas Update Install";
 
+    /// <summary>The normal-rights partner of <see cref="InstallTaskName"/>. Since 1.8.0 that task runs
+    /// elevated and updates only apps installed for all users; this one updates the apps installed just
+    /// for this user, which winget refuses to touch from an administrator process (0x8A15007D).</summary>
+    public const string UserInstallTaskName = "Atlas Update Install (user)";
+
+    /// <summary>How long after the elevated pass the per-user pass starts, so the two never drive the
+    /// package managers at the same moment.</summary>
+    public static readonly System.TimeSpan UserPassOffset = System.TimeSpan.FromMinutes(15);
+
+    /// <summary>Launch flag used by the start-with-Windows entry: open hidden in the tray.</summary>
+    public const string StartupArg = "--startup";
+
+    /// <summary>The HKCU Run value that starts Atlas at logon.</summary>
+    public const string RunValueName = "Atlas App Catalog";
+
+    /// <summary>Event a second launch sets to ask the running Atlas to show its window.</summary>
+    public const string ShowSignalName = @"Local\Atlas.AppCatalog.Show";
+
     /// <summary>Headless flag: run the scheduled update check and exit (no window).</summary>
     public const string CheckUpdatesArg = "--check-updates";
 

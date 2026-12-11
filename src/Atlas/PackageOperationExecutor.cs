@@ -17,12 +17,22 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
     private readonly PackageSourceRegistry _registry;
     private readonly DeployToolLauncher _deploy;
     private readonly Action<string> _log;
+    private readonly IElevatedRunner? _elevated;
+    private readonly Func<string, string, CancellationToken, Task<string?>> _installerType;
+    private readonly InstallerWait _wait;
 
-    public PackageOperationExecutor(PackageSourceRegistry registry, DeployToolLauncher deploy, Action<string> log)
+    public PackageOperationExecutor(
+        PackageSourceRegistry registry, DeployToolLauncher deploy, Action<string> log,
+        IElevatedRunner? elevated = null,
+        Func<string, string, CancellationToken, Task<string?>>? installerTypeLookup = null,
+        InstallerWait? wait = null)
     {
         _registry = registry;
         _deploy = deploy;
         _log = log;
+        _elevated = elevated;
+        _installerType = installerTypeLookup ?? WingetInstallerType.LookupAsync;
+        _wait = wait ?? new InstallerWait();
     }
 
     private static bool IsWingetFamily(string source) => AppCatalogViewModel.IsWingetFamilySource(source);
@@ -81,14 +91,42 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
     /// blanket notice, since it refuses every operation unelevated rather than just some.</summary>
     internal static string? WhyUpdateCannotRun(AppOperation op)
     {
+        // Only a QUIET (batch) op is refused. Update all never sends an all-users app here - it goes
+        // to the elevated pass - so this is a backstop; a single op from a tile instead goes through
+        // Atlas.Deploy, which asks for approval once.
         if (!OperatingSystem.IsWindows()
+            || !op.Quiet
             || op.Operation != DeployOperation.Upgrade
             || !IsWingetFamily(op.Tile.Source)
             || !MachineScopeDetector.NeedsElevationToUpdate(op.Tile.Name, Elevation.IsElevated))
             return null;
 
-        return $"Skipped: {op.Tile.Name} is installed for all users, so updating it needs " +
-               "administrator rights. Restart Atlas as administrator to update it.";
+        return $"Skipped: {op.Tile.Name} is installed for all users, so it is updated by the " +
+               "administrator pass of Update all, not this batch.";
+    }
+
+    /// <summary>A manager that cannot do anything without administrator rights, from a window that
+    /// has none: route the op through one UAC prompt instead of letting it fail. Chocolatey is the
+    /// one - unelevated, every operation dies on a 20-second prompt nothing answers. Pure.</summary>
+    internal static bool NeedsElevatedRunOp(string source, bool isElevated) =>
+        !isElevated && string.Equals(source, "chocolatey", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether an interactive winget deploy should elevate. Pure, given the installer type.
+    ///
+    /// The rule winget enforces: an app installed for all users needs administrator rights, and an app
+    /// installed just for this user is REFUSED from an administrator process (0x8A15007D). So:
+    /// <list type="bullet">
+    /// <item>Store apps never - they are per-user by construction.</item>
+    /// <item>Upgrade / uninstall: only when the installed copy is registered for all users.</item>
+    /// <item>Install: unless the package only installs per-user (portable, MSIX). Unknown keeps the
+    ///   old behaviour, elevate, because a machine-wide installer genuinely needs it.</item>
+    /// </list></summary>
+    internal static bool ShouldElevate(string source, DeployOperation operation, bool isMachineScope, string? installerType)
+    {
+        if (string.Equals(source, "msstore", StringComparison.OrdinalIgnoreCase)) return false;
+        return operation == DeployOperation.Install
+            ? !WingetInstallerType.IsUserOnly(installerType)
+            : isMachineScope;
     }
 
     /// <summary>Stage 2: the actual install / update / uninstall. Serialized by the queue.</summary>
@@ -96,7 +134,21 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
     {
         if (WhyUpdateCannotRun(op) is { } blocked) return ActionResult.Skip(blocked);
 
+        // Wait out anyone else's installer (an ansible run, Windows Update) instead of colliding with
+        // it, and run the op again if it still came back "another installation is in progress".
+        return await _wait.RunAsync(
+            () => ExecuteOnceAsync(op, ct),
+            r => !r.Success && WingetExitCodes.IsInstallerBusyMessage(r.Message),
+            _log, ct).ConfigureAwait(false);
+    }
+
+    private async Task<ActionResult> ExecuteOnceAsync(AppOperation op, CancellationToken ct)
+    {
         var tile = op.Tile;
+
+        if (_elevated is not null && NeedsElevatedRunOp(tile.Source, Elevation.IsElevated))
+            return await RunElevatedOpAsync(op, ct).ConfigureAwait(false);
+
         var src = _registry.ById(tile.Source)
             ?? throw new InvalidOperationException(
                 $"{AppCatalogViewModel.SourceLabel(tile.Source)} isn't available on this device.");
@@ -108,7 +160,11 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
 
         if (IsWingetFamily(tile.Source))
         {
-            var viaDeploy = await _deploy.RunAsync(SpecFor(tile, op.Operation, op.Quiet), _log, ct).ConfigureAwait(false);
+            var installerType = op.Operation == DeployOperation.Install && !op.Quiet
+                ? await _installerType(tile.Id, tile.Source, ct).ConfigureAwait(false)
+                : null;
+            var elevate = ShouldElevate(tile.Source, op.Operation, tile.IsMachineScope, installerType);
+            var viaDeploy = await _deploy.RunAsync(SpecFor(tile, op.Operation, op.Quiet, elevate), _log, ct).ConfigureAwait(false);
             if (viaDeploy is not null)
                 return new ActionResult(viaDeploy.Success, viaDeploy.Message, null);
         }
@@ -116,6 +172,22 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
         return op.Operation == DeployOperation.Upgrade
             ? await src.UpgradeAsync(tile.Package, _log, ct).ConfigureAwait(false)
             : await src.InstallAsync(tile.Package, _log, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>One op through <see cref="HeadlessPackageOp"/> with administrator rights: one UAC
+    /// prompt, which the user sees and answers. Its output goes to atlas.log.</summary>
+    private async Task<ActionResult> RunElevatedOpAsync(AppOperation op, CancellationToken ct)
+    {
+        var tile = op.Tile;
+        _log($"{tile.Name}: {AppCatalogViewModel.SourceLabel(tile.Source)} needs administrator rights - approve the prompt to continue.");
+        var code = await _elevated!.RunAsync(
+            HeadlessPackageOp.BuildArgs(op.Operation, tile.Source, tile.Id, tile.Name), ct).ConfigureAwait(false);
+        return code switch
+        {
+            null => ActionResult.Skip($"{tile.Name}: not changed - administrator approval was declined."),
+            0 => ActionResult.Ok($"{tile.Name}: done."),
+            _ => ActionResult.Fail($"{tile.Name}: failed (exit {code}) - see atlas.log for the details."),
+        };
     }
 
     /// <summary>Build the deploy spec for a tile op - winget id + auto-detect blockers (so a blocked
@@ -126,8 +198,9 @@ public sealed class PackageOperationExecutor : IAppOperationExecutor
     /// NonInteractive stays headless and closes blockers without asking. Batches use the quiet form
     /// so a ten-app update isn't ten prompts - at the cost of not self-elevating, the same
     /// limitation the previous direct-winget batch path had.</summary>
-    internal static DeploymentSpec SpecFor(AppTileViewModel tile, DeployOperation op, bool quiet = false) => new()
+    internal static DeploymentSpec SpecFor(AppTileViewModel tile, DeployOperation op, bool quiet = false, bool elevate = true) => new()
     {
+        Elevate = elevate,
         Kind = InstallKind.Winget,
         Operation = op,
         WingetId = tile.Id,

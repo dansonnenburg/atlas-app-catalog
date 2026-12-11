@@ -14,8 +14,16 @@ namespace Winstall.Services;
 public sealed class UpdateRunner
 {
     private readonly PackageSourceRegistry _registry;
+    private readonly InstallerWait? _wait;
 
-    public UpdateRunner(PackageSourceRegistry? registry = null) => _registry = registry ?? new();
+    /// <param name="wait">When given, every update first waits for any other installer on the box
+    /// (an ansible run, Windows Update) to finish, and is retried if it still reports one busy. Null
+    /// keeps the old fire-straight-away behaviour.</param>
+    public UpdateRunner(PackageSourceRegistry? registry = null, InstallerWait? wait = null)
+    {
+        _registry = registry ?? new();
+        _wait = wait;
+    }
 
     /// <summary>The <see cref="PackageSearchResult"/> that <see cref="IPackageSource.UpgradeAsync"/>
     /// needs from a <see cref="PackageUpgrade"/> (id + name + source are what the upgrade uses). Pure +
@@ -54,10 +62,22 @@ public sealed class UpdateRunner
     /// <summary>As above, but only for the upgrades <paramref name="include"/> accepts. Anything it
     /// rejects is reported in <see cref="UpdateAllResult.SkippedNames"/> rather than silently
     /// dropped, so an unattended run can say what it deliberately left alone.</summary>
+    public Task<UpdateAllResult> UpdateAllAsync(
+        Action<string> log, Func<PackageUpgrade, bool>? include, CancellationToken ct = default) =>
+        UpdateAllAsync(log, include, null, ct);
+
+    /// <summary>As above, considering only the upgrades <paramref name="inScope"/> accepts at all.
+    ///
+    /// Separate from <paramref name="include"/> because the two mean different things in the log. An
+    /// app <paramref name="include"/> rejects is HELD - a choice worth reporting. An app outside
+    /// <paramref name="inScope"/> belongs to the other unattended pass (the elevated one, or the
+    /// normal-rights one) and is simply none of this run's business; listing it as "held back" every
+    /// night would be noise that reads like a problem.</summary>
     public async Task<UpdateAllResult> UpdateAllAsync(
-        Action<string> log, Func<PackageUpgrade, bool>? include, CancellationToken ct = default)
+        Action<string> log, Func<PackageUpgrade, bool>? include, Func<PackageUpgrade, bool>? inScope,
+        CancellationToken ct = default)
     {
-        var all = await CheckAsync(ct);
+        var all = (await CheckAsync(ct)).Where(u => inScope is null || inScope(u)).ToList();
         var upgrades = all.Where(u => include is null || include(u)).ToList();
         var skipped = all.Where(u => include is not null && !include(u)).Select(u => u.Name).ToList();
 
@@ -87,7 +107,11 @@ public sealed class UpdateRunner
                     // The manager that reported this upgrade has gone away mid-run (uninstalled, or
                     // off PATH). Nothing to route to, so record it and carry on.
                     ? ActionResult.Fail($"{u.Name}: {u.Source} is no longer available on this device.")
-                    : await source.UpgradeAsync(ToInstallTarget(u), log, ct);
+                    : _wait is null
+                        ? await source.UpgradeAsync(ToInstallTarget(u), log, ct)
+                        : await _wait.RunAsync(
+                            () => source.UpgradeAsync(ToInstallTarget(u), log, ct),
+                            r => !r.Success && WingetExitCodes.IsInstallerBusyMessage(r.Message), log, ct);
             }
             catch (OperationCanceledException)
             {

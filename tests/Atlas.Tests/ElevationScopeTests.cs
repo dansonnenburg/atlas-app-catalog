@@ -164,32 +164,31 @@ public class ElevationScopeTests
         Assert.Contains("Needs admin", tile.StatusText);
     }
 
-    /// <summary>One notice covers both reasons, and names the one that applies: the user's next step
-    /// is the same single UAC prompt, but what it unblocks is not.</summary>
+    /// <summary>Since 1.8.0 the banner is about the opposite problem: an Atlas STARTED as
+    /// administrator. winget refuses per-user apps from an elevated process (0x8A15007D - how the
+    /// Claude Code install failed), so the banner tells the user to open Atlas normally, and it is
+    /// silent in the normal case.</summary>
     [AvaloniaFact]
-    public void The_notice_counts_the_apps_that_cannot_be_updated()
+    public void The_notice_appears_only_when_Atlas_itself_runs_elevated()
     {
-        var catalog = new AppCatalogViewModel { NeedsAdminCount = 3 };
+        var catalog = new AppCatalogViewModel { RunningElevated = false };
+        Assert.False(catalog.ShowElevationNotice);
 
+        catalog.RunningElevated = true;
         Assert.True(catalog.ShowElevationNotice);
-        Assert.Contains("3 apps", catalog.ElevationNoticeText);
-        Assert.Contains("all users", catalog.ElevationNoticeText);
-
-        catalog.NeedsAdminCount = 1;
-        Assert.Contains("1 app is", catalog.ElevationNoticeText);
+        Assert.Contains("open it normally", catalog.ElevationNoticeText);
+        Assert.Contains("just for you", catalog.ElevationNoticeText);
     }
 
-    /// <summary>Dismissal still wins, and the count alone must not resurrect it for the rest of the
-    /// run - the notice is a one-off, not a nag.</summary>
+    /// <summary>Dismissal still wins for the rest of the run - a one-off, not a nag.</summary>
     [AvaloniaFact]
-    public void Dismissing_still_hides_the_notice_when_apps_need_admin()
+    public void Dismissing_still_hides_the_notice_when_running_elevated()
     {
-        var catalog = new AppCatalogViewModel { NeedsAdminCount = 2 };
+        var catalog = new AppCatalogViewModel { RunningElevated = true };
 
         catalog.DismissElevationNoticeCommand.Execute(null);
 
         Assert.False(catalog.ShowElevationNotice);
-        Assert.True(catalog.NeedsElevationForAnything);
     }
 
     private static AppTileViewModel Tile(string source) =>
