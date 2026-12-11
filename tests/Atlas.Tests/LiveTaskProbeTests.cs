@@ -64,12 +64,12 @@ public class LiveTaskProbeTests
         }
     }
 
-    /// <summary>A normal-rights task set to run whether or not the user is signed in (S4U, session 0)
-    /// can still find and run winget - which the per-user update pass depends on. Registering it needs
-    /// admin (a normal-rights S4U registration is "Access is denied"), so this raises one UAC prompt
-    /// too, but the task itself runs with normal rights.</summary>
+    /// <summary>A task set to run whether or not the user is signed in (S4U) finds and runs winget,
+    /// but - even with LeastPrivilege - it gets the administrator's FULL token: Windows does not filter
+    /// an S4U logon. That is why the per-user pass is always a signed-in (InteractiveToken) task; this
+    /// probe pins the measured behaviour. Registering it needs admin (one UAC prompt).</summary>
     [Fact]
-    public async Task LiveTaskProbe_winget_runs_in_a_signed_out_style_task()
+    public async Task LiveTaskProbe_a_signed_out_task_runs_winget_but_with_the_admin_token()
     {
         if (!Enabled) return;
 
@@ -90,8 +90,9 @@ public class LiveTaskProbeTests
 
             var text = await WaitForFileAsync(outFile);
             _out.WriteLine(text);
-            Assert.Contains("Medium Mandatory Level", text);
             Assert.Matches(@"v\d+\.\d+", text);
+            if (text.Contains(@"BUILTIN\Administrators"))   // an admin account: the token is not filtered
+                Assert.Contains("High Mandatory Level", text);
         }
         finally
         {

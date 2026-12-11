@@ -424,6 +424,27 @@ public class ScheduleTaskPlanTests
         Assert.True(s.ToMachineInstallOptions().Elevated);
         Assert.False(new AppCatalogSettings { AutoInstall = true }.ToUserInstallOptions().Elevated);
     }
+
+    [Fact]
+    public void The_per_user_pass_never_runs_signed_out_because_S4U_keeps_the_admin_token()
+    {
+        var s = new AppCatalogSettings { AutoInstall = true, RunWhetherLoggedOn = true, StartWhenAvailable = true };
+        var user = s.ToUserInstallOptions();
+        Assert.False(user.RunWhetherLoggedOn);
+        Assert.True(user.StartWhenAvailable);
+        Assert.True(s.ToMachineInstallOptions().RunWhetherLoggedOn);   // the machine pass may still run signed out
+        Assert.Contains("<LogonType>InteractiveToken</LogonType>",
+            ScheduledTaskService.BuildTaskXml(@"C:\A\Atlas.exe", ScheduleTaskPlan.UserInstallArgs,
+                s.ToUserInstallSchedule(), user, @"PC\someone", AtlasConstants.UserInstallTaskName));
+    }
+
+    [Theory]
+    [InlineData(UpdateScope.User, true, true)]
+    [InlineData(UpdateScope.User, false, false)]
+    [InlineData(UpdateScope.Machine, true, false)]
+    [InlineData(UpdateScope.Machine, false, false)]
+    public void A_per_user_pass_running_as_admin_is_skipped(UpdateScope scope, bool elevated, bool blocked) =>
+        Assert.Equal(blocked, HeadlessUpdateCheck.UserPassBlocked(scope, elevated));
 }
 
 public class ScheduledTaskHelperTests

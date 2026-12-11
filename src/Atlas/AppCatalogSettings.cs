@@ -243,8 +243,13 @@ public sealed class AppCatalogSettings
     public ScheduleOptions ToMachineInstallOptions() => ToScheduleOptions() with { Elevated = true };
 
     /// <summary>Options for the per-user install task. Never elevated: winget refuses to update an app
-    /// installed just for this user from an administrator process (0x8A15007D).</summary>
-    public ScheduleOptions ToUserInstallOptions() => ToScheduleOptions() with { Elevated = false };
+    /// installed just for this user from an administrator process (0x8A15007D). And never "whether or
+    /// not signed in" either: Windows does not filter an administrator's token for that signed-out
+    /// (S4U) logon, so even a LeastPrivilege S4U task runs at High integrity - measured on a live
+    /// task. Only a signed-in (InteractiveToken) task really gets normal rights, so this pass runs
+    /// while the user is signed in; StartWhenAvailable still applies to it.</summary>
+    public ScheduleOptions ToUserInstallOptions() =>
+        ToScheduleOptions() with { Elevated = false, RunWhetherLoggedOn = false };
 
     /// <summary>The per-user pass runs <see cref="AtlasConstants.UserPassOffset"/> after the elevated
     /// one, so the two never drive the package managers at once. For the every-N-hours cadence the

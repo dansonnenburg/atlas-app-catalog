@@ -20,6 +20,11 @@ public static class HeadlessUpdateCheck
     /// registered by an Atlas older than 1.8.0, whose single task did both; since then installing is
     /// the job of the dedicated <c>--update-all</c> tasks, and a check that also installed would race
     /// them.</summary>
+    /// <summary>True when a per-user pass finds itself elevated, where winget would refuse every
+    /// per-user app with 0x8A15007D.</summary>
+    internal static bool UserPassBlocked(UpdateScope scope, bool elevated) =>
+        scope == UpdateScope.User && elevated;
+
     internal static bool WillInstall(bool forceUpdateAll, AppCatalogSettings settings) =>
         forceUpdateAll || (settings.AutoInstall && !settings.InstallTasksV2);
 
@@ -112,6 +117,16 @@ public static class HeadlessUpdateCheck
                     Log($"Toast throttled (last shown {since.TotalHours:F1}h ago, " +
                         $"throttle {throttle.Value.TotalHours:F0}h).");
                 }
+            }
+
+            if (willInstall && UserPassBlocked(passScope, Elevation.IsElevated))
+            {
+                // A per-user pass with an admin token would only collect 0x8A15007D failures. That
+                // happens when the per-user task was registered to run signed out (an S4U logon keeps
+                // the full admin token), e.g. by a hand-edited task: say so instead of failing per app.
+                Log("Skipping the per-user updates: this pass is running as administrator, and winget " +
+                    "refuses per-user apps from an administrator process. Save the schedule again in Atlas to fix the task.");
+                willInstall = false;
             }
 
             if (willInstall)

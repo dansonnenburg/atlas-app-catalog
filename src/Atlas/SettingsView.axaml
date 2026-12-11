@@ -70,7 +70,7 @@
 
           <CheckBox Content="Run whether or not I'm logged on"
                     IsChecked="{Binding RunWhetherLoggedOn}"
-                    ToolTip.Tip="Registered without a stored password. Note that notifications can't appear with nobody signed in."/>
+                    ToolTip.Tip="Registered without a stored password. Applies to the check and to apps installed for all users; apps installed just for you update while you are signed in. Notifications can't appear with nobody signed in."/>
           <CheckBox Content="Run as soon as possible after a missed start"
                     IsChecked="{Binding StartWhenAvailable}"
                     ToolTip.Tip="Without this, a machine that's asleep at the scheduled time never updates."/>
