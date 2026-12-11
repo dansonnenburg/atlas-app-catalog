@@ -62,7 +62,36 @@ public partial class SettingsViewModel : ObservableObject
     /// <summary>Start Atlas at logon, hidden in the tray (a per-user Run entry; no prompt needed).</summary>
     [ObservableProperty] private bool startWithWindows;
     [ObservableProperty] private bool minimizeToTray;
-    [ObservableProperty] private bool closeToTray;
+    /// <summary>What the close button does. Bound through <see cref="CloseButtonIndex"/>, whose order
+    /// is the enum's: Ask, Tray, Exit.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CloseButtonIndex))]
+    private CloseButtonAction closeButton = CloseButtonAction.Ask;
+
+    public IReadOnlyList<string> CloseButtonOptions { get; } =
+        new[] { "Ask each time", "Minimize to the tray", "Exit Atlas" };
+
+    public int CloseButtonIndex
+    {
+        get => (int)CloseButton;
+        set { if (Enum.IsDefined(typeof(CloseButtonAction), value)) CloseButton = (CloseButtonAction)value; }
+    }
+
+    // --- refresh ---------------------------------------------------------------------------------
+
+    /// <summary>Minutes between automatic re-scans while Atlas runs. 0 = off.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AutoRefreshLabel))]
+    private int autoRefreshMinutes = AppCatalogSettings.DefaultAutoRefreshMinutes;
+
+    public string AutoRefreshLabel => AppCatalogSettings.AutoRefreshInterval(AutoRefreshMinutes) is { } every
+        ? $"Re-scans installed apps and updates every {Describe(every)} while Atlas is running."
+        : "Automatic refresh is off. Use Refresh in the toolbar.";
+
+    private static string Describe(TimeSpan t) =>
+        t.TotalMinutes < 60 ? $"{t.TotalMinutes:0} minutes"
+        : t.TotalMinutes % 60 == 0 ? (t.TotalHours == 1 ? "hour" : $"{t.TotalHours:0} hours")
+        : $"{t.TotalMinutes:0} minutes";
     [ObservableProperty] private bool startMinimized;
 
     // --- logging ---------------------------------------------------------------------------------
@@ -97,7 +126,8 @@ public partial class SettingsViewModel : ObservableObject
         ShowTrayIcon = s.ShowTrayIcon;
         StartWithWindows = s.StartWithWindows;
         MinimizeToTray = s.MinimizeToTray;
-        CloseToTray = s.CloseToTray;
+        CloseButton = s.CloseButton;
+        AutoRefreshMinutes = s.AutoRefreshMinutes;
         StartMinimized = s.StartMinimized;
         LogLevel = s.LogLevel;
         LogPath = s.LogPath;
@@ -178,7 +208,12 @@ public partial class SettingsViewModel : ObservableObject
         s.ShowTrayIcon = ShowTrayIcon;
         s.StartWithWindows = StartWithWindows;
         s.MinimizeToTray = MinimizeToTray;
-        s.CloseToTray = CloseToTray;
+        s.CloseButton = CloseButton;
+        // Stored as the effective value, so the label and the timer never disagree (0 = off).
+        s.AutoRefreshMinutes = AppCatalogSettings.AutoRefreshInterval(AutoRefreshMinutes) is { } every
+            ? (int)every.TotalMinutes
+            : 0;
+        AutoRefreshMinutes = s.AutoRefreshMinutes;
         s.StartMinimized = StartMinimized;
         s.LogLevel = LogLevel;
         s.LogPath = LogPath.Trim();

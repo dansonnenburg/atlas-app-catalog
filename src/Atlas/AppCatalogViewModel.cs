@@ -458,6 +458,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
 
         CuratedAppCatalog.Load();
         ShowCurated();
+        ApplyAutoRefresh(_settings.AutoRefreshMinutes);
     }
 
     public bool CanSearch => !Busy && !string.IsNullOrWhiteSpace(Query);
@@ -471,6 +472,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     partial void OnBusyChanged(bool value)
     {
         SearchCommand.NotifyCanExecuteChanged();
+        // CheckNowCommand is notified below: CanRefresh reads Busy.
         CheckNowCommand.NotifyCanExecuteChanged();
     }
     partial void OnQueryChanged(string value) => SearchCommand.NotifyCanExecuteChanged();
@@ -567,10 +569,8 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     private void ShowCurated()
     {
         Query = "";
-        var groups = CuratedAppCatalog.All
-            .GroupBy(a => a.Category)
-            .Select(g => (g.Key, (IReadOnlyList<PackageSearchResult>)g.Select(CuratedAppCatalog.ToResult).ToList()))
-            .ToList();
+        var groups = CuratedGroups();
+        _showingCatalog = true;
         SetTiles(groups);
         StatusMessage = DescribeCatalog();
         _ = LoadDetectedThenRefreshAsync(groups);
@@ -601,15 +601,35 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
     private async Task MergeDetectedAsync(
         IReadOnlyList<(string Category, IReadOnlyList<PackageSearchResult> Apps)> curated)
     {
+        var detected = await DetectAsync();
+        _detectedIds = DetectedIdSet(detected);
+        if (detected.Count == 0) return;
+        ApplyDetected(curated, detected);
+    }
+
+    /// <summary>The curated catalog grouped by category, as package results.</summary>
+    private static List<(string Category, IReadOnlyList<PackageSearchResult> Apps)> CuratedGroups() =>
+        CuratedAppCatalog.All
+            .GroupBy(a => a.Category)
+            .Select(g => (g.Key, (IReadOnlyList<PackageSearchResult>)g.Select(CuratedAppCatalog.ToResult).ToList()))
+            .ToList();
+
+    /// <summary>Installed apps the catalog does not already cover, from every package manager.</summary>
+    private async Task<List<PackageSearchResult>> DetectAsync()
+    {
         var batches = await Task.WhenAll(_registry.Available.Select(async source =>
         {
             try { return await source.GetInstalledDetailedAsync(); }
             catch (OperationCanceledException) { throw; }
             catch { return (IReadOnlyList<PackageSearchResult>)Array.Empty<PackageSearchResult>(); }
         }));
+        return DeduplicateAgainstCatalog(batches.SelectMany(b => b).ToList(), CuratedAppCatalog.All);
+    }
 
-        var detected = DeduplicateAgainstCatalog(batches.SelectMany(b => b).ToList(), CuratedAppCatalog.All);
-        if (detected.Count == 0) return;
+    private void ApplyDetected(
+        IReadOnlyList<(string Category, IReadOnlyList<PackageSearchResult> Apps)> curated,
+        List<PackageSearchResult> detected)
+    {
 
         // First sight of an app is the only moment a default hold may be applied: do it before the
         // tiles are built, so the held ones render held rather than flickering to held a moment later.
@@ -768,6 +788,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
                 .GroupBy(r => r.Source)
                 .Select(g => (SourceLabel(g.Key), (IReadOnlyList<PackageSearchResult>)g.ToList()))
                 .ToList();
+            _showingCatalog = false;
             SetTiles(groups);
             StatusMessage = found.Count == 0
                 ? $"No packages found for \"{Query}\"."
@@ -1013,13 +1034,118 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
             ? availableVersion
             : null;
 
-    /// <summary>Re-run detection on demand (the in-app "Check now" button).</summary>
-    [RelayCommand]
-    private async Task CheckNow()
+    /// <summary>The toolbar's Refresh (and the tray's "Check for updates now"): pick up apps installed
+    /// or removed outside Atlas, then re-check every version.</summary>
+    [RelayCommand(CanExecute = nameof(CanRefresh))]
+    private Task CheckNow() => RefreshAsync(userInitiated: true);
+
+    public bool CanRefresh => !Busy && !Refreshing;
+
+    /// <summary>A refresh is running; the button greys out and the timer skips.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CheckNowCommand))]
+    private bool refreshing;
+
+    /// <summary>When the last refresh finished, for the toolbar's "Refreshed 10:42".</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(LastRefreshedLabel))]
+    private DateTime? lastRefreshed;
+
+    public string LastRefreshedLabel => LastRefreshed is { } t ? $"Refreshed {t:t}" : "";
+
+    /// <summary>True while the tiles are the catalog (plus detected apps) rather than search results,
+    /// which a refresh must not swap back to the catalog under the user.</summary>
+    private bool _showingCatalog;
+
+    /// <summary>Ids of the detected (non-catalog) apps the tiles were last built from.</summary>
+    private HashSet<string>? _detectedIds;
+
+    /// <summary>One refresh, from the button or the timer. Returns false when it did not run.
+    /// The timer stands down while a search or a queued job is running; a click only for a search
+    /// (the queue's jobs keep their tiles - see <see cref="ShouldRebuildDetected"/>).</summary>
+    internal async Task<bool> RefreshAsync(bool userInitiated)
     {
-        StatusMessage = "Checking for updates...";
-        await RefreshInstalledAsync();
-        StatusMessage = UpdateCount == 0 ? "Everything is up to date." : $"{UpdatesLabel}.";
+        if (Refreshing || Busy) return false;
+        if (!userInitiated && HasActiveOperations) return false;
+
+        Refreshing = true;
+        try
+        {
+            if (userInitiated) StatusMessage = "Refreshing...";
+            if (_showingCatalog)
+            {
+                try { await RemergeDetectedAsync(); }
+                catch (OperationCanceledException) { }
+                catch (Exception ex) { AtlasLog.Warn($"Could not re-detect installed apps: {ex.Message}"); }
+            }
+            await RefreshInstalledAsync();
+            LastRefreshed = DateTime.Now;
+            if (userInitiated) StatusMessage = UpdateCount == 0 ? "Everything is up to date." : $"{UpdatesLabel}.";
+            else AtlasLog.Info($"Automatic refresh: {UpdateCount} update(s) available.");
+            return true;
+        }
+        finally { Refreshing = false; }
+    }
+
+    /// <summary>Rebuild the tiles only when the set of detected apps actually changed: a rebuild
+    /// drops ticked selections, and queued jobs hold their tiles. When it can't rebuild yet, the
+    /// remembered set is left alone so the next refresh tries again.</summary>
+    private async Task RemergeDetectedAsync()
+    {
+        var detected = await DetectAsync();
+        var ids = DetectedIdSet(detected);
+        if (!ShouldRebuildDetected(_detectedIds, ids, SelectedCount, HasActiveOperations)) return;
+
+        var keepUpdatesOnly = UpdatesOnly;
+        var keepApp = SelectedApp?.Id;
+
+        _detectedIds = ids;
+        ApplyDetected(CuratedGroups(), detected);
+        if (_lastInstalled is not null && _lastUpgrades is not null) RecomputeFromCached();
+
+        // SetTiles clears the updates filter (right for a new view, wrong for a refresh of this one).
+        if (keepUpdatesOnly)
+        {
+            UpdatesOnly = true;
+            ApplyFilter();
+        }
+        if (keepApp is not null && SelectedCategory?.Apps.FirstOrDefault(t => t.Id == keepApp) is { } app)
+            SelectedApp = app;
+    }
+
+    internal static HashSet<string> DetectedIdSet(IEnumerable<PackageSearchResult> detected) =>
+        new(detected.Select(d => $"{d.Source}:{d.Id}"), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Pure: rebuild when the detected set changed, and nothing is selected or queued.</summary>
+    internal static bool ShouldRebuildDetected(
+        ISet<string>? previous, ISet<string> current, int selectedCount, bool operationsActive)
+    {
+        if (previous is not null && previous.SetEquals(current)) return false;
+        return selectedCount == 0 && !operationsActive;
+    }
+
+    // --- automatic refresh -----------------------------------------------------------------------
+
+    private System.Threading.Timer? _autoRefreshTimer;
+
+    /// <summary>The polling interval in force, or null when off. Exposed for tests.</summary>
+    internal TimeSpan? AutoRefreshEvery { get; private set; }
+
+    /// <summary>(Re)start the polling timer for a minutes setting; 0 stops it. Each tick posts to the
+    /// UI thread, where <see cref="RefreshAsync"/> skips if anything is busy.</summary>
+    internal void ApplyAutoRefresh(int minutes)
+    {
+        var every = AppCatalogSettings.AutoRefreshInterval(minutes);
+        if (every == AutoRefreshEvery && (_autoRefreshTimer is not null || every is null)) return;
+
+        _autoRefreshTimer?.Dispose();
+        _autoRefreshTimer = null;
+        AutoRefreshEvery = every;
+        if (every is not { } period) return;
+
+        _autoRefreshTimer = new System.Threading.Timer(
+            _ => Dispatcher.UIThread.Post(() => _ = RefreshAsync(userInitiated: false)),
+            null, period, period);
     }
 
     /// <summary>Queue an update for every outdated app on show. Scoped to the visible tiles, which is
@@ -1218,6 +1344,7 @@ public partial class AppCatalogViewModel : ObservableObject, IAppTileHost, IInst
         if (_lastInstalled is not null && _lastUpgrades is not null) RecomputeFromCached();
         else _ = RefreshInstalledAsync();
 
+        ApplyAutoRefresh(settings.AutoRefreshMinutes);
         SettingsApplied?.Invoke(settings);
     }
 

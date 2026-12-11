@@ -49,8 +49,11 @@ public sealed class AppCatalogSettingsStore
         if (!File.Exists(_path)) return new AppCatalogSettings();
         try
         {
-            return JsonSerializer.Deserialize<AppCatalogSettings>(File.ReadAllText(_path), JsonOptions)
+            var settings = JsonSerializer.Deserialize<AppCatalogSettings>(File.ReadAllText(_path), JsonOptions)
                 ?? new AppCatalogSettings();
+            // Fold the old close-to-tray switch into CloseButton in memory; the next save drops it.
+            settings.MigrateLegacyCloseToTray();
+            return settings;
         }
         catch
         {

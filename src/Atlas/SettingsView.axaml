@@ -99,13 +99,29 @@
           <TextBlock Text="{Binding ThrottleLabel}" Classes="dim"/>
 
           <CheckBox Content="Show the Atlas icon in the notification area" IsChecked="{Binding ShowTrayIcon}"
-                    ToolTip.Tip="Turning this off is ignored while close-to-tray is on, which would otherwise hide the window with nothing left to click."/>
+                    ToolTip.Tip="Turning this off is ignored unless the close button is set to Exit: asking or minimising to the tray would otherwise hide the window with nothing left to click."/>
           <CheckBox Content="Minimise to the notification area instead of the taskbar" IsChecked="{Binding MinimizeToTray}"/>
-          <CheckBox Content="Close to the tray instead of exiting" IsChecked="{Binding CloseToTray}"
-                    ToolTip.Tip="With this on, Exit on the tray menu is how you quit."/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="When I close the window" Classes="dim" VerticalAlignment="Center"/>
+            <ComboBox MinWidth="170" ItemsSource="{Binding CloseButtonOptions}" SelectedIndex="{Binding CloseButtonIndex}"
+                      ToolTip.Tip="Minimized to the tray, Atlas keeps running; Exit on the tray menu quits it. Signing out of Windows never asks."/>
+          </StackPanel>
           <CheckBox Content="Start Atlas when you sign in to Windows" IsChecked="{Binding StartWithWindows}"
                     ToolTip.Tip="Starts hidden in the notification area. Only an installed Atlas registers itself."/>
           <CheckBox Content="Start hidden in the tray" IsChecked="{Binding StartMinimized}"/>
+        </StackPanel>
+      </Border>
+
+      <!-- Refresh -->
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="Refresh" Classes="h"/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="Refresh automatically every" Classes="dim" VerticalAlignment="Center"/>
+            <TextBox Width="60" Text="{Binding AutoRefreshMinutes}" VerticalAlignment="Center"/>
+            <TextBlock Text="minutes (0 = off, 5 to 1440)" Classes="dim" VerticalAlignment="Center"/>
+          </StackPanel>
+          <TextBlock Text="{Binding AutoRefreshLabel}" Classes="dim" TextWrapping="Wrap"/>
         </StackPanel>
       </Border>
 

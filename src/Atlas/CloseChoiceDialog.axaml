@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Atlas.CloseChoiceDialog"
+        Title="Close Atlas"
+        Icon="/Assets/app.ico"
+        SizeToContent="WidthAndHeight"
+        CanResize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        FontFamily="Inter, Segoe UI, Arial, sans-serif"
+        Background="#11141D">
+  <Window.Styles>
+    <Style Selector="Button.accent">
+      <Setter Property="Background" Value="#6E8BFF"/><Setter Property="Foreground" Value="#FFFFFF"/>
+      <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="Button.accent:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#8AA2FF"/>
+    </Style>
+  </Window.Styles>
+
+  <StackPanel Margin="22" Spacing="14" MaxWidth="440">
+    <TextBlock Text="Keep Atlas running in the notification area?" FontSize="15" FontWeight="SemiBold"
+               Foreground="#F3F4F7" TextWrapping="Wrap"/>
+    <TextBlock Foreground="#99A1AD" FontSize="12" TextWrapping="Wrap"
+               Text="In the tray, Atlas keeps checking for updates and its icon brings this window back. Exit quits it; scheduled updates still run either way."/>
+    <CheckBox x:Name="RememberBox" Content="Don't ask again (change this in Settings)"/>
+    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button x:Name="TrayButton" Content="Minimize to tray" Classes="accent" IsDefault="True" Click="OnTray"/>
+      <Button x:Name="ExitButton" Content="Exit" Click="OnExit"/>
+      <Button x:Name="CancelButton" Content="Cancel" IsCancel="True" Click="OnCancel"/>
+    </StackPanel>
+  </StackPanel>
+</Window>

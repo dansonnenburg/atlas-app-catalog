@@ -218,7 +218,7 @@ public class HiddenStartTrayTests
     {
         var settings = new AppCatalogSettings
         {
-            ShowTrayIcon = false, MinimizeToTray = false, CloseToTray = false, StartMinimized = false,
+            ShowTrayIcon = false, MinimizeToTray = false, CloseButton = CloseButtonAction.Exit, StartMinimized = false,
         };
         var window = new Window();
         using var tray = new TrayManager(window, settings);
@@ -234,7 +234,7 @@ public class HiddenStartTrayTests
     {
         var settings = new AppCatalogSettings
         {
-            ShowTrayIcon = false, MinimizeToTray = false, CloseToTray = false, StartMinimized = false,
+            ShowTrayIcon = false, MinimizeToTray = false, CloseButton = CloseButtonAction.Exit, StartMinimized = false,
         };
         using var tray = new TrayManager(new Window(), settings);
 

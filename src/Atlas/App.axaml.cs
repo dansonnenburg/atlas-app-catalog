@@ -50,7 +50,9 @@ public partial class App : Application
             if (!startHidden) desktop.MainWindow = window;
 
             _tray = new TrayManager(window, settings,
-                                    () => viewModel.CheckNowCommand.ExecuteAsync(null));
+                                    () => viewModel.CheckNowCommand.ExecuteAsync(null),
+                                    () => CloseChoiceDialog.AskAsync(window),
+                                    action => RememberCloseChoice(viewModel, action));
             _tray.Attach(startHidden);
 
             _show = new ShowSignal(() => Dispatcher.UIThread.Post(() => _tray?.Show()));
@@ -75,6 +77,27 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>Saves a "don't ask again" answer from the close dialog. The settings page's view model
+    /// lives as long as the app, so it is told too - otherwise its next Save would write the old
+    /// answer back. ApplySettings then hands the saved object to the tray via SettingsApplied.</summary>
+    private static void RememberCloseChoice(AppCatalogViewModel viewModel, CloseButtonAction action)
+    {
+        try
+        {
+            var store = new AppCatalogSettingsStore();
+            var saved = store.Load();
+            saved.CloseButton = action;
+            store.Save(saved);
+            viewModel.SettingsPage.CloseButton = action;
+            viewModel.ApplySettings(saved);
+            AtlasLog.Info($"Close button set to {action} from the close dialog.");
+        }
+        catch (Exception ex)
+        {
+            AtlasLog.Warn($"Could not save the close-button choice: {ex.Message}");
+        }
     }
 
     /// <summary>Start in the tray rather than on screen: launched at logon (<c>--startup</c>), or the

@@ -89,9 +89,41 @@ public sealed class AppCatalogSettings
     /// machine whose settings.json predates it.</summary>
     public bool MinimizeToTray { get; set; } = true;
 
-    /// <summary>Closing the window hides it to the tray instead of exiting, so the tray icon stays
-    /// available. Off by default - a close that does not close is a surprise.</summary>
-    public bool CloseToTray { get; set; }
+    /// <summary>What the window's close button does: ask each time (the default), hide to the tray,
+    /// or exit. Ask and Tray keep Atlas running in the notification area, so both force the icon.</summary>
+    public CloseButtonAction CloseButton { get; set; } = CloseButtonAction.Ask;
+
+    /// <summary>The old on/off "close to the tray" switch, read once from a settings.json that
+    /// predates <see cref="CloseButton"/> and never written back (null after migration). True becomes
+    /// Tray; false becomes the new default, Ask, because a silent exit is what the switch was off for
+    /// and asking was the change requested.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("CloseToTray")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? LegacyCloseToTray { get; set; }
+
+    /// <summary>Folds <see cref="LegacyCloseToTray"/> into <see cref="CloseButton"/>. Returns true
+    /// when it changed something. Idempotent.</summary>
+    public bool MigrateLegacyCloseToTray()
+    {
+        if (LegacyCloseToTray is not { } legacy) return false;
+        if (legacy) CloseButton = CloseButtonAction.Tray;
+        LegacyCloseToTray = null;
+        return true;
+    }
+
+    /// <summary>How often the open app re-scans what is installed and what has an update, in
+    /// minutes. 0 turns polling off. See <see cref="AutoRefreshInterval"/> for the bounds.</summary>
+    public int AutoRefreshMinutes { get; set; } = DefaultAutoRefreshMinutes;
+
+    public const int DefaultAutoRefreshMinutes = 60;
+    public const int MinAutoRefreshMinutes = 5;
+    public const int MaxAutoRefreshMinutes = 1440;
+
+    /// <summary>The polling interval, or null for off. Clamped to 5 minutes - 24 hours: a scan asks
+    /// every package manager on the box (seconds of winget and choco), so a 1-minute poll would keep
+    /// them busy all day.</summary>
+    public static TimeSpan? AutoRefreshInterval(int minutes) =>
+        minutes <= 0 ? null : TimeSpan.FromMinutes(Math.Clamp(minutes, MinAutoRefreshMinutes, MaxAutoRefreshMinutes));
 
     /// <summary>Start hidden in the tray, for a shortcut placed in the Startup folder.</summary>
     public bool StartMinimized { get; set; }
@@ -280,4 +312,15 @@ public sealed class AppCatalogSettings
         Days = Days.Count > 0 ? Days : new List<DayOfWeek> { DayOfWeek.Monday },
         IntervalHours = IntervalHours < 1 ? 1 : IntervalHours,
     };
+}
+
+/// <summary>What the main window's close button does.</summary>
+public enum CloseButtonAction
+{
+    /// <summary>Ask: minimise to the tray, exit, or cancel - with "don't ask again".</summary>
+    Ask,
+    /// <summary>Hide to the notification area; Exit on the tray menu quits.</summary>
+    Tray,
+    /// <summary>Close means close.</summary>
+    Exit,
 }

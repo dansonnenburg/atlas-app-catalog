@@ -12,10 +12,11 @@ namespace Atlas;
 /// Avalonia's <see cref="TrayIcon"/> is cross-platform, so unlike the toast code this needs no
 /// Windows guard - on a desktop with no system tray it simply does not appear.
 ///
-/// Close-to-tray needs care: Avalonia shuts the app down when the last window closes, so with the
-/// setting on the lifetime is switched to explicit shutdown and "Exit" becomes the only way out.
-/// That switch happens only when the setting is on, so the default behaviour - close means close -
-/// is unchanged and there is no window that refuses to die.</summary>
+/// The close button follows <see cref="AppCatalogSettings.CloseButton"/>: ask (the default), hide to
+/// the tray, or exit. Avalonia shuts the app down when the last window closes, so for Ask and Tray the
+/// lifetime is switched to explicit shutdown; with Exit it closes on the last window as before. Only
+/// a close the user starts is intercepted - Windows signing out or shutting down, the tray's Exit and
+/// any programmatic close go straight through, so Atlas never blocks a logoff with a question.</summary>
 public sealed class TrayManager : IDisposable
 {
     private readonly Window _window;
@@ -25,12 +26,22 @@ public sealed class TrayManager : IDisposable
     private bool _startedHidden;
     private TrayIcon? _icon;
     private bool _exiting;
+    private bool _asking;
+    private readonly Func<Task<CloseChoice?>>? _askOnClose;
+    private readonly Action<CloseButtonAction>? _rememberCloseChoice;
 
-    public TrayManager(Window window, AppCatalogSettings settings, Func<Task>? checkNow = null)
+    /// <param name="askOnClose">Shows the "minimise or exit?" question; null (no UI, tests) makes
+    /// Ask behave like Tray, the choice that loses nothing.</param>
+    /// <param name="rememberCloseChoice">Persists a "don't ask again" answer.</param>
+    public TrayManager(Window window, AppCatalogSettings settings, Func<Task>? checkNow = null,
+                       Func<Task<CloseChoice?>>? askOnClose = null,
+                       Action<CloseButtonAction>? rememberCloseChoice = null)
     {
         _window = window;
         _settings = settings;
         _checkNow = checkNow;
+        _askOnClose = askOnClose;
+        _rememberCloseChoice = rememberCloseChoice;
     }
 
     /// <summary>True when there should be a tray icon.
@@ -42,7 +53,7 @@ public sealed class TrayManager : IDisposable
     public bool Enabled => _startedHidden
                            || _settings.ShowTrayIcon
                            || _settings.MinimizeToTray
-                           || _settings.CloseToTray
+                           || _settings.CloseButton != CloseButtonAction.Exit
                            || _settings.StartMinimized;
 
     /// <param name="startHidden">Start in the tray (a logon start, or "start hidden"). Forces the icon
@@ -105,13 +116,13 @@ public sealed class TrayManager : IDisposable
         }
     }
 
-    /// <summary>Close-to-tray needs explicit shutdown, or hiding the only window ends the process,
-    /// tray icon and all. Switched back when the setting goes off, so a close means close again
-    /// without a restart.</summary>
+    /// <summary>Hiding on close needs explicit shutdown, or hiding the only window ends the process,
+    /// tray icon and all. Switched back when the close button is set to Exit, so a close means close
+    /// again without a restart.</summary>
     private void SyncShutdownMode()
     {
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime desktop) return;
-        desktop.ShutdownMode = _settings.CloseToTray
+        desktop.ShutdownMode = _settings.CloseButton != CloseButtonAction.Exit
             ? ShutdownMode.OnExplicitShutdown
             : ShutdownMode.OnLastWindowClose;
     }
@@ -168,9 +179,60 @@ public sealed class TrayManager : IDisposable
 
     private void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_exiting || !_settings.CloseToTray) return;
-        e.Cancel = true;
-        Hide();
+        switch (DecideClose(_settings.CloseButton, _exiting, e.CloseReason, e.IsProgrammatic))
+        {
+            case CloseOutcome.Close:
+                return;
+            case CloseOutcome.Hide:
+                e.Cancel = true;
+                Hide();
+                return;
+            case CloseOutcome.Ask:
+                e.Cancel = true;
+                if (_askOnClose is null) { Hide(); return; }
+                if (!_asking) _ = AskAsync();
+                return;
+        }
+    }
+
+    public enum CloseOutcome { Close, Hide, Ask }
+
+    /// <summary>What a close does. Pure. Anything but the user's own close (the X, Alt+F4, the
+    /// taskbar's Close window) goes through untouched: a prompt during sign-out would hold up
+    /// Windows, and the tray's Exit and app shutdown are already the user's answer.</summary>
+    internal static CloseOutcome DecideClose(CloseButtonAction action, bool exiting,
+                                             WindowCloseReason reason, bool programmatic)
+    {
+        if (exiting || programmatic || reason != WindowCloseReason.WindowClosing) return CloseOutcome.Close;
+        return action switch
+        {
+            CloseButtonAction.Tray => CloseOutcome.Hide,
+            CloseButtonAction.Ask => CloseOutcome.Ask,
+            _ => CloseOutcome.Close,
+        };
+    }
+
+    private async Task AskAsync()
+    {
+        _asking = true;
+        try { ApplyCloseChoice(await _askOnClose!()); }
+        catch (Exception ex)
+        {
+            // A dialog that failed to show must not leave a window that cannot be closed.
+            AtlasLog.Warn($"Could not ask how to close: {ex.Message}");
+            Hide();
+        }
+        finally { _asking = false; }
+    }
+
+    /// <summary>Acts on the answer: null is Cancel (stay open). "Don't ask again" is saved first, so
+    /// the setting is right even when the choice is to exit.</summary>
+    internal void ApplyCloseChoice(CloseChoice? choice)
+    {
+        if (choice is null) return;
+        if (choice.Remember) _rememberCloseChoice?.Invoke(choice.Action);
+        if (choice.Action == CloseButtonAction.Exit) Exit();
+        else Hide();
     }
 
     private void OnWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)

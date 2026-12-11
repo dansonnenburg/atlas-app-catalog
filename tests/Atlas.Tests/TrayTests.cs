@@ -97,7 +97,7 @@ public class TrayManagerTests
         {
             ShowTrayIcon = true,
             MinimizeToTray = false,
-            CloseToTray = false,
+            CloseButton = CloseButtonAction.Exit,
             StartMinimized = false,
         };
 
@@ -118,7 +118,7 @@ public class TrayManagerTests
         {
             ShowTrayIcon = false,
             MinimizeToTray = minimize,
-            CloseToTray = close,
+            CloseButton = close ? CloseButtonAction.Tray : CloseButtonAction.Exit,
             StartMinimized = startHidden,
         };
 
@@ -133,7 +133,7 @@ public class TrayManagerTests
         {
             ShowTrayIcon = false,
             MinimizeToTray = false,
-            CloseToTray = false,
+            CloseButton = CloseButtonAction.Exit,
             StartMinimized = false,
         };
 
@@ -155,7 +155,7 @@ public class TrayManagerTests
         {
             ShowTrayIcon = false,
             MinimizeToTray = false,
-            CloseToTray = false,
+            CloseButton = CloseButtonAction.Exit,
             StartMinimized = false,
         });
 
@@ -173,7 +173,7 @@ public class TrayManagerTests
         {
             ShowTrayIcon = false,
             MinimizeToTray = false,
-            CloseToTray = false,
+            CloseButton = CloseButtonAction.Exit,
             StartMinimized = false,
         });
 

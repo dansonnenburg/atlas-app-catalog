@@ -198,8 +198,9 @@
             BorderBrush="#2E333F" BorderThickness="0,0,0,1">
       <Grid ColumnDefinitions="*,Auto">
         <StackPanel x:Name="ToolbarActions" Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-          <Button Content="Check now" Command="{Binding CheckNowCommand}"
-                  ToolTip.Tip="Re-scan installed apps for available updates."/>
+          <TextBlock Text="{Binding LastRefreshedLabel}" Classes="caption" VerticalAlignment="Center"/>
+          <Button Content="Refresh" Command="{Binding CheckNowCommand}"
+                  ToolTip.Tip="Pick up apps installed or removed outside Atlas and re-check every version. Atlas also does this on its own on the interval in Settings."/>
           <!-- A toggle, and lit while you are in it, so the gear reads like the view-switch buttons
                do: it shows where you are and clicking it again gets you back out. -->
           <Button Content="⚙ Settings" Command="{Binding ToggleSettingsPageCommand}"
