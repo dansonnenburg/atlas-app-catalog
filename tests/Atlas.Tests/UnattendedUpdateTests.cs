@@ -545,3 +545,75 @@ public class MachineUpdatePassTests
         Assert.Equal(1, elevated.Calls);
     }
 }
+
+/// <summary>Saving the schedule is one UAC prompt, and the elevated half can't be abused.</summary>
+public class TaskBatchTests
+{
+    private const string AtlasExe = @"C:\Program Files\Atlas App Catalog\Atlas.exe";
+
+    private static string Xml(string command) =>
+        $"<Task><Actions><Exec><Command>{System.Security.SecurityElement.Escape(command)}</Command><Arguments>--update-all</Arguments></Exec></Actions></Task>";
+
+    /// <summary>Measured: a normal-rights S4U registration is "Access is denied".</summary>
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public void Registering_needs_admin_for_elevated_or_signed_out_tasks(bool elevated, bool signedOut, bool expected) =>
+        Assert.Equal(expected, ScheduledTaskService.NeedsElevationToRegister(
+            new ScheduleOptions { Elevated = elevated, RunWhetherLoggedOn = signedOut }));
+
+    [Fact]
+    public void A_notify_only_signed_in_schedule_needs_no_prompt()
+    {
+        var (register, _) = ScheduleTaskPlan.For(new AppCatalogSettings { AutoInstall = false, RunWhetherLoggedOn = false });
+        Assert.False(TaskBatch.NeedsElevation(register, anyElevatedTaskToRemove: false));
+    }
+
+    [Fact]
+    public void Auto_install_needs_the_one_prompt()
+    {
+        var (register, _) = ScheduleTaskPlan.For(new AppCatalogSettings { AutoInstall = true });
+        Assert.True(TaskBatch.NeedsElevation(register, anyElevatedTaskToRemove: false));
+    }
+
+    [Fact]
+    public void A_delete_Windows_refused_needs_the_one_prompt() =>
+        Assert.True(TaskBatch.NeedsElevation(Array.Empty<PlannedTask>(), anyElevatedTaskToRemove: true));
+
+    [Fact]
+    public void An_Atlas_task_that_runs_Atlas_is_accepted() =>
+        Assert.Null(TaskBatch.Validate(new TaskBatchItem(AtlasConstants.InstallTaskName, "t.xml"), Xml(AtlasExe), AtlasExe));
+
+    /// <summary>The manifest sits in a folder the user's own processes can write. Without these two
+    /// checks the elevated half would register whatever a malicious process put there.</summary>
+    [Fact]
+    public void A_task_that_runs_anything_else_is_refused() =>
+        Assert.NotNull(TaskBatch.Validate(new TaskBatchItem(AtlasConstants.InstallTaskName, "t.xml"),
+            Xml(@"C:\Windows\System32\cmd.exe"), AtlasExe));
+
+    [Fact]
+    public void A_task_name_that_is_not_Atlas_s_is_refused()
+    {
+        Assert.NotNull(TaskBatch.Validate(new TaskBatchItem("Evil", "t.xml"), Xml(AtlasExe), AtlasExe));
+        Assert.NotNull(TaskBatch.Validate(new TaskBatchItem("Evil", null), null, AtlasExe));
+    }
+
+    [Fact]
+    public void Deleting_Atlas_s_own_task_is_accepted() =>
+        Assert.Null(TaskBatch.Validate(new TaskBatchItem(AtlasConstants.UserInstallTaskName, null), null, AtlasExe));
+
+    [Fact]
+    public void An_unreadable_definition_is_refused() =>
+        Assert.NotNull(TaskBatch.Validate(new TaskBatchItem(AtlasConstants.InstallTaskName, "gone.xml"), null, AtlasExe));
+
+    /// <summary>The command is read from the same XML Atlas writes, ampersands and all.</summary>
+    [Fact]
+    public void The_command_round_trips_through_Atlas_s_own_task_XML()
+    {
+        const string exe = @"C:\Tools & Apps\Atlas.exe";
+        var xml = ScheduledTaskService.BuildTaskXml(exe, "--update-all", new CollectSchedule(), new ScheduleOptions(), @"PC\me");
+
+        Assert.Equal(exe, TaskBatch.ExtractCommand(xml));
+    }
+}

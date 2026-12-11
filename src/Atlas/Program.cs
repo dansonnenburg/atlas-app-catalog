@@ -17,6 +17,9 @@ internal static class Program
         if (args.Any(a => string.Equals(a, HeadlessPackageOp.Arg, StringComparison.OrdinalIgnoreCase)))
             return HeadlessPackageOp.Run(args);
 
+        if (args.Any(a => string.Equals(a, TaskBatch.Arg, StringComparison.OrdinalIgnoreCase)))
+            return TaskBatch.Run(args);
+
         var scope = UpdateScopeRouter.Parse(args);
 
         if (args.Any(a => string.Equals(a, AtlasConstants.UpdateAllArg, StringComparison.OrdinalIgnoreCase)))

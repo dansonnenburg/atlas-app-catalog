@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -158,20 +159,7 @@ public partial class ScheduleSettingsViewModel : ObservableObject
             // and what gets removed can never disagree. Registering the elevated install task costs
             // one UAC prompt here - and never again: it then runs elevated, unattended.
             var (register, remove) = ScheduleTaskPlan.For(settings);
-            var problems = new List<string>();
-            var anyOk = false;
-
-            foreach (var name in remove)
-                await _scheduler.DeleteAsync(name, elevateIfDenied: true);
-
-            foreach (var task in register)
-            {
-                var r = await _scheduler.RegisterAsync(exe, task.Schedule, task.Name, task.Arguments, task.Options);
-                if (r.Success) { anyOk = true; continue; }
-                problems.Add(task.Elevated
-                    ? $"{task.Name}: {r.Message} Without it, apps installed for all users (and Chocolatey) won't update automatically."
-                    : $"{task.Name}: {r.Message}");
-            }
+            var (anyOk, problems) = await ApplyAsync(exe, register, remove);
 
             settings.ScheduleEnabled = anyOk;
             settings.InstallTasksV2 = true;
@@ -193,8 +181,8 @@ public partial class ScheduleSettingsViewModel : ObservableObject
         Busy = true;
         try
         {
-            foreach (var name in ScheduleTaskPlan.AllTaskNames)
-                await _scheduler.DeleteAsync(name, elevateIfDenied: true);
+            var (_, problems) = await ApplyAsync("", Array.Empty<PlannedTask>(), ScheduleTaskPlan.AllTaskNames);
+            if (problems.Count > 0) ScheduleStatus = string.Join(" ", problems);
             var settings = _store.Load();
             settings.ScheduleEnabled = false;
             _store.Save(settings);
@@ -204,6 +192,53 @@ public partial class ScheduleSettingsViewModel : ObservableObject
         {
             Busy = false;
         }
+    }
+
+    /// <summary>Make the registered tasks match the plan, with at most ONE UAC prompt.
+    ///
+    /// Plain deletes are tried first, since a task this user registered needs no rights to remove.
+    /// Whatever still needs admin - an elevated or signed-out task to create, or a delete Windows
+    /// refused - then goes through a single <see cref="TaskBatch"/> run.</summary>
+    private async Task<(bool AnyOk, List<string> Problems)> ApplyAsync(
+        string exe, IReadOnlyList<PlannedTask> register, IReadOnlyList<string> remove)
+    {
+        var problems = new List<string>();
+        var stubbornDeletes = new List<string>();
+        foreach (var name in remove)
+        {
+            if (!(await _scheduler.QueryAsync(name)).Exists) continue;
+            if (!(await _scheduler.DeleteAsync(name)).Success) stubbornDeletes.Add(name);
+        }
+
+        if (!TaskBatch.NeedsElevation(register, stubbornDeletes.Count > 0))
+        {
+            var ok = false;
+            foreach (var task in register)
+            {
+                var r = await _scheduler.RegisterAsync(exe, task.Schedule, task.Name, task.Arguments, task.Options);
+                if (r.Success) ok = true;
+                else problems.Add($"{task.Name}: {r.Message}");
+            }
+            return (ok, problems);
+        }
+
+        var user = ScheduledTaskService.CurrentUser();
+        var requests = stubbornDeletes.Select(n => (n, (string?)null))
+            .Concat(register.Select(t => (t.Name, (string?)ScheduledTaskService.BuildTaskXml(
+                exe, t.Arguments, t.Schedule, t.Options, user, t.Name))))
+            .ToList();
+
+        var results = await TaskBatch.RunElevatedAsync(requests, new ElevatedRunner());
+        if (results is null)
+        {
+            problems.Add("Administrator approval was declined, so the schedule was not changed. " +
+                         "Automatic updates for apps installed for all users (and Chocolatey) need it once.");
+            return (false, problems);
+        }
+
+        foreach (var r in results.Where(r => r.Code != 0 && !r.Output.Contains("cannot find", StringComparison.OrdinalIgnoreCase)))
+            problems.Add($"{r.Name}: failed (exit {r.Code}) {r.Output}".Trim());
+        return (results.Any(r => r.Code == 0 && register.Any(t => t.Name == r.Name)), problems);
     }
 
     private List<DayOfWeek> SelectedDays()

@@ -254,10 +254,12 @@ public sealed class ScheduledTaskService
 
             var create = new[] { "/Create", "/TN", taskName, "/XML", path, "/F" };
 
-            // Registering a task that runs with highest privileges needs administrator rights itself.
-            // From a normal-rights Atlas that is ONE UAC prompt here, at save time - and never again:
-            // the task then runs elevated on its schedule, and on demand, without asking.
-            var (code, output) = options.Elevated && !IsProcessElevated()
+            // Registering a task that runs with highest privileges, or one that runs whether or not
+            // the user is signed in, needs administrator rights itself (the second was measured: a
+            // normal-rights S4U registration is "Access is denied"). From a normal-rights Atlas that is
+            // ONE UAC prompt here, at save time - and never again: the task then runs on its schedule,
+            // and on demand, without asking.
+            var (code, output) = NeedsElevationToRegister(options) && !IsProcessElevated()
                 ? await RunSchtasksElevatedAsync(create, ct)
                 : await RunSchtasksAsync(create, ct);
 
@@ -345,6 +347,19 @@ public sealed class ScheduledTaskService
         taskXml is not null
         && taskXml.Contains("<RunLevel>HighestAvailable</RunLevel>", StringComparison.OrdinalIgnoreCase)
         && taskXml.Contains(argumentFragment, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Whether registering a task with these options needs administrator rights. Pure.</summary>
+    public static bool NeedsElevationToRegister(ScheduleOptions options) =>
+        options.Elevated || options.RunWhetherLoggedOn;
+
+    /// <summary>Register a task from an XML file already written - for a caller that batches several
+    /// registrations into one elevated process. Runs schtasks with this process's own rights.</summary>
+    public async Task<(int Code, string Output)> CreateFromXmlFileAsync(string taskName, string xmlPath, CancellationToken ct = default) =>
+        await RunSchtasksAsync(new[] { "/Create", "/TN", taskName, "/XML", xmlPath, "/F" }, ct);
+
+    /// <summary>Delete a task with this process's own rights; exit code and output.</summary>
+    public async Task<(int Code, string Output)> DeleteDirectAsync(string taskName, CancellationToken ct = default) =>
+        await RunSchtasksAsync(new[] { "/Delete", "/TN", taskName, "/F" }, ct);
 
     /// <summary>Whether this process holds administrator rights. False off Windows or if the check
     /// itself fails.</summary>
