@@ -8,7 +8,7 @@ namespace Winstall.Services;
 /// which is <c>name|version</c> per line for both search and the local list, so parsing is stable
 /// across choco 1.x/2.x. Install/upgrade/uninstall shell <c>choco</c> with <c>-y --no-progress</c>;
 /// note these need an elevated process - an unprivileged run surfaces choco's own "requires admin"
-/// error through the log rather than crashing.</summary>
+/// error through the log rather than crashing, and <see cref="DescribeFailure"/> names the cause.</summary>
 public sealed class ChocolateyPackageSource : IPackageSource
 {
     public string Id => "chocolatey";
@@ -57,12 +57,42 @@ public sealed class ChocolateyPackageSource : IPackageSource
     private static async Task<ActionResult> RunAsync(string[] args, string human, Action<string> log, CancellationToken ct)
     {
         log("choco " + human);
-        var exit = await Cli.RunStreamingAsync("choco", args, log, ct);
+        var output = new List<string>();
+        var exit = await Cli.RunStreamingAsync("choco", args, line => { output.Add(line); log(line); }, ct);
         if (exit is null) return ActionResult.Fail("Could not start choco. Is Chocolatey installed and on PATH?");
         // choco returns 0 on success; 1641/3010 indicate a reboot is pending (still a success).
         return exit is 0 or 1641 or 3010
             ? ActionResult.Ok($"choco {human} completed.")
-            : ActionResult.Fail($"choco exited with code {exit} ({human}). Chocolatey actions require an elevated process.");
+            : ActionResult.Fail(DescribeFailure(exit.Value, human, output));
+    }
+
+    /// <summary>Turns a failed choco run into a message that names the real cause, read from choco's
+    /// own output. Elevation is only blamed when choco says so: a broken dependency elsewhere in the
+    /// Chocolatey lib folder, or a broken package, fails with exit 1 or an installer code too, and
+    /// "requires elevation" sent people the wrong way. Pure + static for unit testing.</summary>
+    public static string DescribeFailure(int exit, string human, IEnumerable<string> output)
+    {
+        var lines = output.ToList();
+        var head = $"choco exited with code {exit} ({human}).";
+
+        if (lines.Any(l => l.Contains("not running from an elevated", StringComparison.OrdinalIgnoreCase)
+                           || l.Contains("Access to the path", StringComparison.OrdinalIgnoreCase)))
+            return head + " Chocolatey needs an elevated process for this.";
+
+        var dependency = lines
+            .Select(l => System.Text.RegularExpressions.Regex.Match(l, @"Unable to resolve dependency '([^']+)'"))
+            .FirstOrDefault(m => m.Success);
+        if (dependency is not null)
+            return head + $" Another installed Chocolatey package depends on '{dependency.Groups[1].Value}', which"
+                 + " is missing, and that blocks every Chocolatey upgrade. Install it as a record only (elevated:"
+                 + $" choco install {dependency.Groups[1].Value} --skip-powershell -y) or remove the package that needs it.";
+
+        if (exit == 1619 || lines.Any(l => l.Contains("MSI could not be found", StringComparison.OrdinalIgnoreCase)))
+            return head + " The package's install script could not open its own installer: the Chocolatey"
+                 + " package is broken. If the app is already current, record it with --skip-powershell;"
+                 + " otherwise wait for a fixed package.";
+
+        return head + @" See C:\ProgramData\chocolatey\logs\chocolatey.log for details.";
     }
 
     public async Task<IReadOnlyDictionary<string, string>> GetInstalledAsync(CancellationToken ct = default)
